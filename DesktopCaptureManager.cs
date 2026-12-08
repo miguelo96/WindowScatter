@@ -1,133 +1,107 @@
 ﻿using System;
-using System.Runtime.InteropServices;
-using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Interop;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class DesktopCaptureManager
+    /// <summary>
+    /// Shows the live desktop (wallpaper + icons) as the overlay background via
+    /// a DWM thumbnail of the shell's desktop window. It is drawn over a black
+    /// window background, so lowering its opacity dims it.
+    /// </summary>
+    internal sealed class DesktopCaptureManager
     {
-        private readonly Image backgroundImage;
-        private readonly Window owner;
-        private IntPtr desktopThumbnail = IntPtr.Zero;
-        private DWM_THUMBNAIL_PROPERTIES desktopProps;
+        private IntPtr thumbnail = IntPtr.Zero;
+        private IntPtr cachedDesktopHwnd = IntPtr.Zero;
+        private RECT monitorRect;
 
-        private RECT currentMonitorBounds;
+        public bool IsActive => thumbnail != IntPtr.Zero;
 
-        public DesktopCaptureManager(Image backgroundImage, Window owner)
+        /// <summary>Registers the desktop thumbnail for the given monitor (physical px). Returns false if unavailable.</summary>
+        public bool Capture(IntPtr ownerHwnd, MonitorHelper.MonitorBounds monitor)
         {
-            this.backgroundImage = backgroundImage;
-            this.owner = owner;
-
-            desktopProps = new DWM_THUMBNAIL_PROPERTIES
-            {
-                dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY | DWM_TNP_RECTSOURCE,
-                fVisible = true,
-                opacity = 255,
-                fSourceClientAreaOnly = false
-            };
-        }
-
-        public void SetMonitorBounds(int left, int top, int width, int height)
-        {
-            currentMonitorBounds = new RECT { Left = left, Top = top, Right = left + width, Bottom = top + height };
-        }
-
-        public async Task<bool> CaptureDesktopAsync()
-        {
-            var helper = new WindowInteropHelper(owner);
-            IntPtr ownerHwnd = helper.Handle;
-
+            Cleanup();
             if (ownerHwnd == IntPtr.Zero) return false;
 
-            if (desktopThumbnail != IntPtr.Zero)
+            monitorRect = new RECT { Left = monitor.Left, Top = monitor.Top, Right = monitor.Right, Bottom = monitor.Bottom };
+
+            IntPtr desktop = GetDesktopWindowHandle();
+            if (desktop == IntPtr.Zero) return false;
+
+            if (DwmRegisterThumbnail(ownerHwnd, desktop, out IntPtr handle) != 0 || handle == IntPtr.Zero)
             {
-                DwmUnregisterThumbnail(desktopThumbnail);
-                desktopThumbnail = IntPtr.Zero;
-                await Task.Delay(10);
-            }
-
-            IntPtr desktopHandle = GetDesktopWindowHandle();
-            if (desktopHandle == IntPtr.Zero) return false;
-
-            int result = DwmRegisterThumbnail(ownerHwnd, desktopHandle, out desktopThumbnail);
-            if (result != 0 || desktopThumbnail == IntPtr.Zero) return false;
-
-            UpdateDesktopThumbnail();
-            DwmFlush();
-            await Task.Delay(50);
-
-            SIZE sourceSize;
-            int sizeResult = DwmQueryThumbnailSourceSize(desktopThumbnail, out sourceSize);
-            if (sizeResult != 0 || sourceSize.cx == 0 || sourceSize.cy == 0)
-            {
-                Cleanup();
+                cachedDesktopHwnd = IntPtr.Zero;
                 return false;
             }
 
+            if (DwmQueryThumbnailSourceSize(handle, out SIZE size) != 0 || size.cx == 0 || size.cy == 0)
+            {
+                DwmUnregisterThumbnail(handle);
+                cachedDesktopHwnd = IntPtr.Zero;
+                return false;
+            }
+
+            thumbnail = handle;
+            SetOpacity(255);
             return true;
         }
 
-        public void UpdateDesktopThumbnail(byte opacity = 255)
+        /// <summary>Thread-safe; called from the animation thread to fade the dim in/out.</summary>
+        public void SetOpacity(byte opacity)
         {
-            if (desktopThumbnail == IntPtr.Zero) return;
+            IntPtr h = thumbnail;
+            if (h == IntPtr.Zero) return;
 
-            // DWM thumbnail rects are physical pixels, not WPF DIPs: using
-            // owner.ActualWidth/Height here stretched the background whenever the
-            // monitor scale was anything but 100% (#10).
-            desktopProps.rcDestination.Left = 0;
-            desktopProps.rcDestination.Top = 0;
-            desktopProps.rcDestination.Right = currentMonitorBounds.Right - currentMonitorBounds.Left;
-            desktopProps.rcDestination.Bottom = currentMonitorBounds.Bottom - currentMonitorBounds.Top;
-
-            desktopProps.rcSource = currentMonitorBounds;
-            desktopProps.opacity = opacity;
-            desktopProps.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE;
-
-            DwmUpdateThumbnailProperties(desktopThumbnail, ref desktopProps);
+            // DWM rects are physical pixels: the source is the monitor's area of
+            // the (virtual-screen-sized) desktop window, the destination fills the overlay.
+            var props = new DWM_THUMBNAIL_PROPERTIES
+            {
+                dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+                rcDestination = new RECT { Left = 0, Top = 0, Right = monitorRect.Width, Bottom = monitorRect.Height },
+                rcSource = monitorRect,
+                opacity = opacity,
+                fVisible = true,
+                fSourceClientAreaOnly = false,
+            };
+            DwmUpdateThumbnailProperties(h, ref props);
         }
 
         public void Cleanup()
         {
-            if (desktopThumbnail != IntPtr.Zero)
-            {
-                DwmUnregisterThumbnail(desktopThumbnail);
-                desktopThumbnail = IntPtr.Zero;
-            }
+            IntPtr h = thumbnail;
+            thumbnail = IntPtr.Zero;
+            if (h != IntPtr.Zero)
+                DwmUnregisterThumbnail(h);
         }
 
+        /// <summary>
+        /// The window that paints wallpaper + icons: the WorkerW behind
+        /// SHELLDLL_DefView, or Progman itself. Cached - the old code re-sent
+        /// Progman's 0x052C "spawn WorkerW" message and walked every top-level
+        /// window on each open.
+        /// </summary>
         private IntPtr GetDesktopWindowHandle()
         {
-            IntPtr workerW = IntPtr.Zero;
-            IntPtr progman = FindWindow("Progman", null);
+            if (cachedDesktopHwnd != IntPtr.Zero && IsWindow(cachedDesktopHwnd))
+                return cachedDesktopHwnd;
 
+            IntPtr progman = FindWindow("Progman", null);
             if (progman == IntPtr.Zero) return IntPtr.Zero;
 
-            SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out IntPtr result);
+            SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out _);
 
-            EnumWindows((hwnd, lParam) =>
+            IntPtr workerW = IntPtr.Zero;
+            EnumWindows((hwnd, _) =>
             {
-                IntPtr shellViewWin = FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null);
-                if (shellViewWin != IntPtr.Zero)
+                if (FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
                 {
                     workerW = FindWindowEx(IntPtr.Zero, hwnd, "WorkerW", null);
+                    return false;
                 }
                 return true;
             }, IntPtr.Zero);
 
-            return workerW != IntPtr.Zero ? workerW : progman;
+            cachedDesktopHwnd = workerW != IntPtr.Zero ? workerW : progman;
+            return cachedDesktopHwnd;
         }
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr FindWindow(string lpClassName, string? lpWindowName);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string? lpszWindow);
-
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
     }
 }

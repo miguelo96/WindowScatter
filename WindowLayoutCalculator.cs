@@ -5,380 +5,572 @@ using System.Windows;
 
 namespace WindowScatter
 {
-    internal class WindowLayoutCalculator
+    /// <summary>
+    /// Scatter layout (physical px, monitor-relative), Mission Control style:
+    /// randomly varied sizes, positions balanced across quadrants and pulled
+    /// toward corners/edges, then each window assigned to the slot nearest its
+    /// real position.
+    ///
+    /// Compared to the original version, only robustness changed: room is left
+    /// under each thumbnail for its title, size limits follow the monitor's DPI,
+    /// and when a window can't be placed the whole layout is retried smaller
+    /// instead of stacking the leftover windows in the screen center.
+    /// </summary>
+    internal static class WindowLayoutCalculator
     {
-        private readonly Random rng;
+        private static readonly Random rng = new Random();
+        private const int MaxAttempts = 6;
 
-        public WindowLayoutCalculator(Random rng)
+        /// <param name="area">Where thumbnails may go, relative to the monitor: its work
+        /// area, so they stay clear of a docked taskbar.</param>
+        public static List<WindowLayout> Calculate(List<WindowInfo> windows, ThumbRect area,
+            double dpiScale, bool reserveLabelSpace)
         {
-            this.rng = rng;
-        }
+            if (windows.Count == 0) return new List<WindowLayout>();
 
-        public List<WindowLayout> CalculateLayouts(List<WindowInfo> windows, double screenW, double screenH)
-        {
-            double padding = 50;
-            double availableW = screenW - (2 * padding);
-            double availableH = screenH - (2 * padding);
+            var ctx = MakeContext(area, dpiScale, reserveLabelSpace);
 
-            double totalOriginalArea = 0;
-            foreach (var win in windows)
+            double totalOriginalArea = windows.Sum(w => (double)w.Width * w.Height);
+            double targetTotalArea = ctx.AvailableW * ctx.AvailableH * 0.65;
+            double scaleFactor = Math.Sqrt(targetTotalArea / Math.Max(1, totalOriginalArea));
+            scaleFactor = Math.Max(0.15, Math.Min(0.6, scaleFactor));
+
+            List<WindowLayout> layouts = null!;
+            for (int attempt = 0; attempt < MaxAttempts; attempt++)
             {
-                var r = win.OriginalRect;
-                totalOriginalArea += (r.Right - r.Left) * (r.Bottom - r.Top);
-            }
+                layouts = CreateScaledLayouts(windows, scaleFactor, ctx)
+                    .OrderByDescending(l => l.Width * l.Height)
+                    .ToList();
 
-            double targetTotalArea = availableW * availableH * 0.65;
-            double scaleFactor = Math.Sqrt(targetTotalArea / totalOriginalArea);
-            scaleFactor = Math.Max(0.15, Math.Min(0.5, scaleFactor));
+                bool allPlaced = layouts.Count == 2
+                    ? PositionTwoWindows(layouts, ctx)
+                    : PositionMultipleWindows(layouts, ctx, allowFallback: attempt == MaxAttempts - 1);
 
-            var layouts = CreateScaledLayouts(windows, scaleFactor);
-
-            layouts = layouts.OrderByDescending(l => l.Width * l.Height).ToList();
-
-            var placedWindows = new List<Rect>();
-
-            if (layouts.Count == 2)
-            {
-                PositionTwoWindows(layouts, screenW, screenH, placedWindows);
-            }
-            else
-            {
-                PositionMultipleWindows(layouts, screenW, screenH, padding, availableW, availableH, placedWindows);
+                if (allPlaced) break;
+                scaleFactor *= 0.85;
             }
 
             // Preserve the user's spatial context by assigning each window to the nearest slot.
-            layouts = AssignWindowsToLayouts(windows, layouts);
-
-            layouts.Reverse();
-            return layouts;
+            var result = AssignWindowsToLayouts(windows, layouts, ctx);
+            Fill(result, ctx);
+            foreach (var l in result)
+            {
+                l.X += ctx.OriginX;
+                l.Y += ctx.OriginY;
+            }
+            return result;
         }
 
-        private List<WindowLayout> CreateScaledLayouts(List<WindowInfo> windows, double scaleFactor)
+        private static Context MakeContext(ThumbRect area, double dpiScale, bool reserveLabelSpace)
         {
-            var layouts = new List<WindowLayout>();
-
-            foreach (var win in windows)
+            double dpi = dpiScale <= 0 ? 1.0 : dpiScale;
+            var ctx = new Context
             {
-                var r = win.OriginalRect;
-                double origW = r.Right - r.Left;
-                double origH = r.Bottom - r.Top;
+                OriginX = area.X,
+                OriginY = area.Y,
+                ScreenW = area.W,
+                ScreenH = area.H,
+                Dpi = dpi,
+                Padding = 50 * dpi,
+                LabelSpace = reserveLabelSpace ? 30 * dpi : 0,
+                FillGap = 28 * dpi,
+            };
+            ctx.AvailableW = ctx.ScreenW - 2 * ctx.Padding;
+            ctx.AvailableH = ctx.ScreenH - 2 * ctx.Padding;
+            return ctx;
+        }
 
-                double w = origW * scaleFactor;
-                double h = origH * scaleFactor;
+        /// <summary>
+        /// Turns the scattered arrangement into the final one, macOS style: every
+        /// thumbnail gets its own window's shape, sizes are evened out (a maximized
+        /// window isn't shown much bigger than a small one: areas are compressed to
+        /// the square root of their ratio), and then all of them grow together until
+        /// they nearly touch, keeping the scattered arrangement but filling the screen.
+        ///
+        /// The scatter step only supplies where each window goes; its slot sizes
+        /// belonged to whichever window was placed there first, which used to give a
+        /// maximized window a tiny slot and a small one a huge slot.
+        /// </summary>
+        private static void Fill(List<WindowLayout> layouts, Context ctx)
+        {
+            const double MaxOfRealSize = 0.8;
+            int n = layouts.Count;
+            if (n == 0) return;
 
-                double sizeVariance = 0.85 + (rng.NextDouble() * 0.3);
-                w *= sizeVariance;
-                h *= sizeVariance;
-
-                w = Math.Max(180, Math.Min(600, w));
-                h = Math.Max(120, Math.Min(450, h));
-
-                layouts.Add(new WindowLayout
-                {
-                    Window = win,
-                    Width = w,
-                    Height = h,
-                    OrigWidth = origW,
-                    OrigHeight = origH,
-                    X = 0,
-                    Y = 0
-                });
+            double meanArea = layouts.Average(l => Math.Max(1.0, l.Window.Width) * Math.Max(1.0, l.Window.Height));
+            var cx = new double[n];
+            var cy = new double[n];
+            var bw = new double[n];
+            var bh = new double[n];
+            double gMax = double.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                var l = layouts[i];
+                cx[i] = l.X + l.Width / 2;
+                cy[i] = l.Y + l.Height / 2;
+                double ww = Math.Max(1, l.Window.Width), wh = Math.Max(1, l.Window.Height);
+                double f = Math.Pow(meanArea / (ww * wh), 0.25);
+                bw[i] = ww * f;
+                bh[i] = wh * f;
+                gMax = Math.Min(gMax, MaxOfRealSize * ww / bw[i]);
+                gMax = Math.Min(gMax, ctx.AvailableW / bw[i]);
+                gMax = Math.Min(gMax, (ctx.AvailableH - ctx.LabelSpace) / bh[i]);
             }
 
+            ThumbRect[]? TryScale(double g)
+            {
+                var r = new ThumbRect[n];
+                for (int i = 0; i < n; i++)
+                {
+                    double w = bw[i] * g, h = bh[i] * g;
+                    r[i] = new ThumbRect(
+                        Math.Max(ctx.Padding, Math.Min(ctx.ScreenW - ctx.Padding - w, cx[i] - w / 2)),
+                        Math.Max(ctx.Padding, Math.Min(ctx.ScreenH - ctx.Padding - h - ctx.LabelSpace, cy[i] - h / 2)),
+                        w, h);
+                }
+                return Relax(r, -1, ctx, ctx.FillGap) ? r : null;
+            }
+
+            // Largest common scale at which everything still fits without overlapping,
+            // then a little less, so there's air between the thumbnails.
+            ThumbRect[]? best = TryScale(gMax);
+            if (best == null)
+            {
+                double lo = 0, hi = gMax;
+                for (int k = 0; k < 12; k++)
+                {
+                    double mid = (lo + hi) / 2;
+                    var r = TryScale(mid);
+                    if (r != null) { lo = mid; best = r; }
+                    else hi = mid;
+                }
+                if (best == null) return; // keep the scatter layout as it is
+                best = TryScale(lo * 0.94) ?? best;
+            }
+
+            // Center the result.
+            double minX = best.Min(r => r.X), maxX = best.Max(r => r.X + r.W);
+            double minY = best.Min(r => r.Y), maxY = best.Max(r => r.Y + r.H + ctx.LabelSpace);
+            double dx = ctx.Padding + (ctx.AvailableW - (maxX - minX)) / 2 - minX;
+            double dy = ctx.Padding + (ctx.AvailableH - (maxY - minY)) / 2 - minY;
+            for (int i = 0; i < n; i++)
+            {
+                layouts[i].X = best[i].X + dx;
+                layouts[i].Y = best[i].Y + dy;
+                layouts[i].Width = best[i].W;
+                layouts[i].Height = best[i].H;
+            }
+        }
+
+        /// <summary>
+        /// Makes room for one more window (opened while the overlay is up). The new
+        /// thumbnail gets the same scale as the others and goes near where the window
+        /// really is; thumbnails in the way are nudged aside rather than the new one
+        /// being sent to whatever gap is left. Candidate spots are tried, each settled
+        /// by pushing overlapping thumbnails apart, and the one that moves things the
+        /// least (and sits closest to the window) wins. If nothing fits, everything is
+        /// shrunk a little and tried again.
+        /// </summary>
+        /// <returns>New rects for <paramref name="existing"/> (same order) followed by the
+        /// new window's rect, monitor-relative; null if there is no room at all.</returns>
+        public static ThumbRect[]? Insert(IReadOnlyList<ThumbRect> existing, WindowInfo win, double scale,
+            ThumbRect area, double dpiScale, bool reserveLabelSpace)
+        {
+            var ctx = MakeContext(area, dpiScale, reserveLabelSpace);
+
+            // Same size rules as the full layout, keeping the window's aspect ratio.
+            double w = Math.Max(1, win.Width * scale), h = Math.Max(1, win.Height * scale);
+            double maxW = Math.Max(600 * ctx.Dpi, ctx.AvailableW * 0.42), maxH = Math.Max(450 * ctx.Dpi, ctx.AvailableH * 0.5);
+            double down = Math.Min(1, Math.Min(maxW / w, maxH / h));
+            w *= down; h *= down;
+            if (w < 180 * ctx.Dpi && h < 120 * ctx.Dpi)
+            {
+                double up = Math.Min(180 * ctx.Dpi / w, 120 * ctx.Dpi / h);
+                w *= up; h *= up;
+            }
+
+            var start = existing.Select(r => new ThumbRect(r.X - ctx.OriginX, r.Y - ctx.OriginY, r.W, r.H)).ToArray();
+            double wantX = (win.FrameRect.Left + win.FrameRect.Right) / 2.0 - ctx.OriginX;
+            double wantY = (win.FrameRect.Top + win.FrameRect.Bottom) / 2.0 - ctx.OriginY;
+            double diag = Dist(ctx.ScreenW, ctx.ScreenH);
+            // "Nudge", not "rearrange": no thumbnail may be pushed further than this.
+            double maxShift = 0.22 * Math.Min(ctx.ScreenW, ctx.ScreenH);
+
+            foreach (double shrink in new[] { 1.0, 0.9, 0.8, 0.7, 0.6 })
+            {
+                double nw = w * shrink, nh = h * shrink;
+                if (nw > ctx.AvailableW || nh + ctx.LabelSpace > ctx.AvailableH) continue;
+                var baseRects = shrink < 1 ? start.Select(r => r.Scaled(shrink)).ToArray() : start;
+
+                // Candidate spots: free ones, and ones closer to the window that need the
+                // neighbours to move over a bit.
+                const int steps = 24;
+                var candidates = new List<(double free, double near, ThumbRect rect)>();
+                for (int ix = 0; ix <= steps; ix++)
+                {
+                    for (int iy = 0; iy <= steps; iy++)
+                    {
+                        double x = ctx.Padding + ix * (ctx.AvailableW - nw) / steps;
+                        double y = ctx.Padding + iy * (ctx.AvailableH - nh - ctx.LabelSpace) / steps;
+                        var r = new ThumbRect(x, y, nw, nh);
+                        double overlap = 0;
+                        foreach (var o in baseRects) overlap += OverlapArea(r, o, ctx);
+                        double d = Dist(r.CenterX - wantX, r.CenterY - wantY) / diag;
+                        double frac = overlap / (nw * nh);
+                        candidates.Add((frac + d * 0.6, frac * 0.35 + d * 2, r));
+                    }
+                }
+
+                ThumbRect[]? best = null;
+                double bestScore = double.MaxValue;
+                var tries = candidates.OrderBy(c => c.free).Take(10)
+                    .Concat(candidates.OrderBy(c => c.near).Take(30))
+                    .Select(c => c.rect).Distinct();
+                foreach (var cand in tries)
+                {
+                    var trial = new ThumbRect[baseRects.Length + 1];
+                    Array.Copy(baseRects, trial, baseRects.Length);
+                    trial[^1] = cand;
+                    if (!Relax(trial, trial.Length - 1, ctx, ctx.FillGap)) continue;
+
+                    double moved = 0, worst = 0;
+                    for (int i = 0; i < baseRects.Length; i++)
+                    {
+                        double d = Dist(trial[i].CenterX - baseRects[i].CenterX, trial[i].CenterY - baseRects[i].CenterY);
+                        moved += d;
+                        worst = Math.Max(worst, d);
+                    }
+                    if (worst > maxShift) continue;
+                    var placed = trial[^1];
+                    // Moving the others a little is worth it to sit nearer the real window.
+                    double score = 0.6 * moved + Dist(placed.CenterX - wantX, placed.CenterY - wantY);
+                    if (score < bestScore) { bestScore = score; best = trial; }
+                }
+
+                if (best != null)
+                {
+                    for (int i = 0; i < best.Length; i++)
+                        best[i] = new ThumbRect(best[i].X + ctx.OriginX, best[i].Y + ctx.OriginY, best[i].W, best[i].H);
+                    return best;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Pushes overlapping thumbnails apart (along the axis that needs the smaller
+        /// push) until none overlap, keeping them on screen. The new thumbnail
+        /// (<paramref name="anchor"/>) mostly stays put; the others make way.
+        /// </summary>
+        private static bool Relax(ThumbRect[] r, int anchor, Context ctx, double gap)
+        {
+            double m = gap, L = ctx.LabelSpace, P = ctx.Padding;
+            for (int iter = 0; iter < 400; iter++)
+            {
+                bool overlapping = false;
+                for (int i = 0; i < r.Length; i++)
+                {
+                    for (int j = i + 1; j < r.Length; j++)
+                    {
+                        var a = r[i];
+                        var b = r[j];
+                        double ox = Math.Min(a.X + a.W + m - b.X, b.X + b.W + m - a.X);
+                        if (ox <= 0) continue;
+                        double oy = Math.Min(a.Y + a.H + L + m - b.Y, b.Y + b.H + L + m - a.Y);
+                        if (oy <= 0) continue;
+
+                        overlapping = true;
+                        double shareA = i == anchor ? 0.15 : j == anchor ? 0.85 : 0.5;
+                        if (ox <= oy)
+                        {
+                            double d = ox + 0.5;
+                            double dir = a.CenterX <= b.CenterX ? -1 : 1;
+                            a.X += dir * d * shareA;
+                            b.X -= dir * d * (1 - shareA);
+                        }
+                        else
+                        {
+                            double d = oy + 0.5;
+                            double dir = a.CenterY <= b.CenterY ? -1 : 1;
+                            a.Y += dir * d * shareA;
+                            b.Y -= dir * d * (1 - shareA);
+                        }
+                        r[i] = a;
+                        r[j] = b;
+                    }
+                }
+                if (!overlapping) return true;
+
+                for (int i = 0; i < r.Length; i++)
+                {
+                    r[i].X = Math.Max(P, Math.Min(ctx.ScreenW - P - r[i].W, r[i].X));
+                    r[i].Y = Math.Max(P, Math.Min(ctx.ScreenH - P - r[i].H - L, r[i].Y));
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Overlap of <paramref name="a"/> with <paramref name="b"/> grown by the gap and its title strip.</summary>
+        private static double OverlapArea(ThumbRect a, ThumbRect b, Context ctx)
+        {
+            double m = 15 * ctx.Dpi;
+            double w = Math.Min(a.X + a.W, b.X + b.W + m) - Math.Max(a.X, b.X - m);
+            double h = Math.Min(a.Y + a.H + ctx.LabelSpace, b.Y + b.H + ctx.LabelSpace + m) - Math.Max(a.Y, b.Y - m);
+            return w > 0 && h > 0 ? w * h : 0;
+        }
+
+        private sealed class Context
+        {
+            public double OriginX, OriginY; // work area offset within the monitor
+            public double ScreenW, ScreenH, Dpi, Padding, LabelSpace, AvailableW, AvailableH;
+            public double FillGap; // space kept between thumbnails in the final layout
+        }
+
+        private static List<WindowLayout> CreateScaledLayouts(List<WindowInfo> windows, double scaleFactor, Context ctx)
+        {
+            var layouts = new List<WindowLayout>();
+            foreach (var win in windows)
+            {
+                double sizeVariance = 0.85 + rng.NextDouble() * 0.3;
+                double w = win.Width * scaleFactor * sizeVariance;
+                double h = win.Height * scaleFactor * sizeVariance;
+
+                // Upper caps follow the screen size so few windows get big thumbnails.
+                double maxW = Math.Max(600 * ctx.Dpi, ctx.AvailableW * 0.42);
+                double maxH = Math.Max(450 * ctx.Dpi, ctx.AvailableH * 0.5);
+                w = Math.Max(180 * ctx.Dpi, Math.Min(maxW, w));
+                h = Math.Max(120 * ctx.Dpi, Math.Min(maxH, h));
+
+                layouts.Add(new WindowLayout { Window = win, Width = w, Height = h });
+            }
             return layouts;
         }
 
-        private void PositionTwoWindows(List<WindowLayout> layouts, double screenW, double screenH, List<Rect> placedWindows)
+        private static bool PositionTwoWindows(List<WindowLayout> layouts, Context ctx)
         {
-            double totalWidth = layouts[0].Width + layouts[1].Width + 40;
+            double gap = 40 * ctx.Dpi;
+            double totalWidth = layouts[0].Width + layouts[1].Width + gap;
             double maxHeight = Math.Max(layouts[0].Height, layouts[1].Height);
 
-            double startX = (screenW - totalWidth) / 2;
-            double startY = (screenH - maxHeight) / 2;
+            double startX = (ctx.ScreenW - totalWidth) / 2;
+            double startY = (ctx.ScreenH - maxHeight - ctx.LabelSpace) / 2;
 
             layouts[0].X = startX;
             layouts[0].Y = startY + (maxHeight - layouts[0].Height) / 2;
-            placedWindows.Add(new Rect(layouts[0].X, layouts[0].Y, layouts[0].Width, layouts[0].Height));
-
-            layouts[1].X = startX + layouts[0].Width + 40;
+            layouts[1].X = startX + layouts[0].Width + gap;
             layouts[1].Y = startY + (maxHeight - layouts[1].Height) / 2;
-            placedWindows.Add(new Rect(layouts[1].X, layouts[1].Y, layouts[1].Width, layouts[1].Height));
+
+            return totalWidth <= ctx.ScreenW - 2 * ctx.Padding;
         }
 
-        private void PositionMultipleWindows(List<WindowLayout> layouts, double screenW, double screenH,
-            double padding, double availableW, double availableH, List<Rect> placedWindows)
+        /// <returns>False if some window found no free spot (unless <paramref name="allowFallback"/>).</returns>
+        private static bool PositionMultipleWindows(List<WindowLayout> layouts, Context ctx, bool allowFallback)
         {
+            var placed = new List<Rect>();
+
             foreach (var layout in layouts)
             {
-                Rect bestRect = new Rect(-9999, -9999, layout.Width, layout.Height);
-                double bestScore = double.MaxValue;
-                bool foundValidPosition = false;
-
-                int maxResizeAttempts = 5;
-                double originalWidth = layout.Width;
-                double originalHeight = layout.Height;
-
-                if (placedWindows.Count == 0)
+                if (placed.Count == 0)
                 {
-                    bestRect = PositionFirstWindow(layout, screenW, screenH, padding);
-                    foundValidPosition = true;
-
-                    layout.X = bestRect.X;
-                    layout.Y = bestRect.Y;
-                    placedWindows.Add(bestRect);
+                    var first = PositionFirstWindow(layout, ctx);
+                    layout.X = first.X;
+                    layout.Y = first.Y;
+                    placed.Add(first);
                     continue;
                 }
 
-                for (int resizeAttempt = 0; resizeAttempt < maxResizeAttempts && !foundValidPosition; resizeAttempt++)
+                Rect bestRect = Rect.Empty;
+                double bestScore = double.MaxValue;
+                bool found = false;
+                double originalWidth = layout.Width;
+                double originalHeight = layout.Height;
+
+                for (int resizeAttempt = 0; resizeAttempt < 5 && !found; resizeAttempt++)
                 {
                     if (resizeAttempt > 0)
                     {
-                        double shrinkFactor = 1.0 - (resizeAttempt * 0.1);
-                        layout.Width = Math.Max(120, originalWidth * shrinkFactor);
-                        layout.Height = Math.Max(80, originalHeight * shrinkFactor);
+                        double shrink = 1.0 - resizeAttempt * 0.1;
+                        layout.Width = Math.Max(120 * ctx.Dpi, originalWidth * shrink);
+                        layout.Height = Math.Max(80 * ctx.Dpi, originalHeight * shrink);
                     }
 
-                    int gridSteps = 20;
-                    double stepX = Math.Max(1, (availableW - layout.Width) / gridSteps);
-                    double stepY = Math.Max(1, (availableH - layout.Height) / gridSteps);
+                    const int gridSteps = 20;
+                    double stepX = Math.Max(1, (ctx.AvailableW - layout.Width) / gridSteps);
+                    double stepY = Math.Max(1, (ctx.AvailableH - layout.Height - ctx.LabelSpace) / gridSteps);
 
                     for (int ix = 0; ix <= gridSteps; ix++)
                     {
                         for (int iy = 0; iy <= gridSteps; iy++)
                         {
-                            double x = padding + (ix * stepX);
-                            double y = padding + (iy * stepY);
+                            double x = ctx.Padding + ix * stepX;
+                            double y = ctx.Padding + iy * stepY;
 
-                            if (x + layout.Width > screenW - padding || y + layout.Height > screenH - padding)
+                            if (x + layout.Width > ctx.ScreenW - ctx.Padding ||
+                                y + layout.Height + ctx.LabelSpace > ctx.ScreenH - ctx.Padding)
                                 continue;
 
-                            var candidateRect = new Rect(x, y, layout.Width, layout.Height);
-
-                            if (HasOverlap(candidateRect, placedWindows))
+                            var candidate = new Rect(x, y, layout.Width, layout.Height);
+                            if (HasOverlap(candidate, placed, ctx))
                                 continue;
 
-                            double score = CalculatePositionScore(x, y, layout, screenW, screenH, placedWindows);
-
+                            double score = CalculatePositionScore(x, y, layout, ctx, placed);
                             if (score < bestScore)
                             {
                                 bestScore = score;
-                                bestRect = candidateRect;
-                                foundValidPosition = true;
+                                bestRect = candidate;
+                                found = true;
                             }
                         }
                     }
                 }
 
-                if (!foundValidPosition)
+                if (!found)
                 {
-                    double centerX = (screenW - layout.Width) / 2;
-                    double centerY = (screenH - layout.Height) / 2;
-                    bestRect = new Rect(centerX, centerY, layout.Width, layout.Height);
+                    if (!allowFallback) return false;
+                    bestRect = new Rect((ctx.ScreenW - layout.Width) / 2, (ctx.ScreenH - layout.Height) / 2, layout.Width, layout.Height);
                 }
 
                 layout.X = bestRect.X;
                 layout.Y = bestRect.Y;
-                placedWindows.Add(bestRect);
+                placed.Add(bestRect);
             }
+            return true;
         }
 
-        private Rect PositionFirstWindow(WindowLayout layout, double screenW, double screenH, double padding)
+        private static Rect PositionFirstWindow(WindowLayout layout, Context ctx)
         {
-            double centerX = (screenW - layout.Width) / 2;
-            double centerY = (screenH - layout.Height) / 2;
+            double x = (ctx.ScreenW - layout.Width) / 2 + (rng.NextDouble() - 0.3) * 150 * ctx.Dpi;
+            double y = (ctx.ScreenH - layout.Height) / 2 + (rng.NextDouble() - 0.5) * 100 * ctx.Dpi;
 
-            double randomOffsetX = (rng.NextDouble() - 0.3) * 150;
-            double randomOffsetY = (rng.NextDouble() - 0.5) * 100;
+            x = Math.Max(ctx.Padding, Math.Min(ctx.ScreenW - ctx.Padding - layout.Width, x));
+            y = Math.Max(ctx.Padding, Math.Min(ctx.ScreenH - ctx.Padding - layout.Height - ctx.LabelSpace, y));
 
-            centerX += randomOffsetX;
-            centerY += randomOffsetY;
-
-            centerX = Math.Max(padding, Math.Min(screenW - padding - layout.Width, centerX));
-            centerY = Math.Max(padding, Math.Min(screenH - padding - layout.Height, centerY));
-
-            return new Rect(centerX, centerY, layout.Width, layout.Height);
+            return new Rect(x, y, layout.Width, layout.Height);
         }
 
-        private bool HasOverlap(Rect candidateRect, List<Rect> placedWindows)
+        private static bool HasOverlap(Rect candidate, List<Rect> placed, Context ctx)
         {
-            foreach (var placed in placedWindows)
+            double margin = 15 * ctx.Dpi;
+            foreach (var p in placed)
             {
-                var expandedPlaced = new Rect(
-                    placed.X - 15,
-                    placed.Y - 15,
-                    placed.Width + 30,
-                    placed.Height + 30
-                );
+                // The title label hangs below each thumbnail, so keep that strip free too.
+                var expanded = new Rect(
+                    p.X - margin,
+                    p.Y - margin - ctx.LabelSpace,
+                    p.Width + 2 * margin,
+                    p.Height + 2 * margin + 2 * ctx.LabelSpace);
 
-                var intersection = Rect.Intersect(candidateRect, expandedPlaced);
-
+                var intersection = Rect.Intersect(candidate, expanded);
                 if (!intersection.IsEmpty && intersection.Width > 0.1 && intersection.Height > 0.1)
                     return true;
             }
-
             return false;
         }
 
-        private double CalculatePositionScore(double x, double y, WindowLayout layout,
-            double screenW, double screenH, List<Rect> placedWindows)
+        private static double CalculatePositionScore(double x, double y, WindowLayout layout, Context ctx, List<Rect> placed)
         {
             double score = 0;
-            double screenCenterX = screenW / 2;
-            double screenCenterY = screenH / 2;
-            double currentX = x + layout.Width / 2;
-            double currentY = y + layout.Height / 2;
+            double centerX = ctx.ScreenW / 2, centerY = ctx.ScreenH / 2;
+            double currentX = x + layout.Width / 2, currentY = y + layout.Height / 2;
 
-            int leftCount = placedWindows.Count(p => (p.X + p.Width / 2) < screenCenterX);
-            int rightCount = placedWindows.Count(p => (p.X + p.Width / 2) >= screenCenterX);
-            int topCount = placedWindows.Count(p => (p.Y + p.Height / 2) < screenCenterY);
-            int bottomCount = placedWindows.Count(p => (p.Y + p.Height / 2) >= screenCenterY);
+            int leftCount = placed.Count(p => p.X + p.Width / 2 < centerX);
+            int rightCount = placed.Count - leftCount;
+            int topCount = placed.Count(p => p.Y + p.Height / 2 < centerY);
+            int bottomCount = placed.Count - topCount;
 
-            if (leftCount > rightCount && currentX >= screenCenterX)
+            if (leftCount > rightCount && currentX >= centerX)
                 score -= 600 * (leftCount - rightCount);
-            else if (rightCount > leftCount && currentX < screenCenterX)
+            else if (rightCount > leftCount && currentX < centerX)
                 score -= 600 * (rightCount - leftCount);
 
-            if (topCount > bottomCount && currentY >= screenCenterY)
+            if (topCount > bottomCount && currentY >= centerY)
                 score -= 400 * (topCount - bottomCount);
-            else if (bottomCount > topCount && currentY < screenCenterY)
+            else if (bottomCount > topCount && currentY < centerY)
                 score -= 400 * (bottomCount - topCount);
 
-            score += CalculateQuadrantScore(currentX, currentY, screenCenterX, screenCenterY, placedWindows);
+            score += CalculateQuadrantScore(currentX, currentY, centerX, centerY, placed);
 
-            double padding = 50;
-            double distToTopLeft = Math.Sqrt(Math.Pow(x - padding, 2) + Math.Pow(y - padding, 2));
-            double distToTopRight = Math.Sqrt(Math.Pow(x + layout.Width - (screenW - padding), 2) + Math.Pow(y - padding, 2));
-            double distToBottomLeft = Math.Sqrt(Math.Pow(x - padding, 2) + Math.Pow(y + layout.Height - (screenH - padding), 2));
-            double distToBottomRight = Math.Sqrt(Math.Pow(x + layout.Width - (screenW - padding), 2) + Math.Pow(y + layout.Height - (screenH - padding), 2));
-            double nearestCorner = Math.Min(Math.Min(distToTopLeft, distToTopRight), Math.Min(distToBottomLeft, distToBottomRight));
+            double pad = ctx.Padding;
+            double right = ctx.ScreenW - pad, bottom = ctx.ScreenH - pad;
+            double nearestCorner = Math.Min(
+                Math.Min(Dist(x - pad, y - pad), Dist(x + layout.Width - right, y - pad)),
+                Math.Min(Dist(x - pad, y + layout.Height - bottom), Dist(x + layout.Width - right, y + layout.Height - bottom)));
             score += nearestCorner * 0.5;
 
-            double distToLeftEdge = Math.Abs(x - padding);
-            double distToRightEdge = Math.Abs(x + layout.Width - (screenW - padding));
-            double distToTopEdge = Math.Abs(y - padding);
-            double distToBottomEdge = Math.Abs(y + layout.Height - (screenH - padding));
-            double nearestEdge = Math.Min(Math.Min(distToLeftEdge, distToRightEdge), Math.Min(distToTopEdge, distToBottomEdge));
+            double nearestEdge = Math.Min(
+                Math.Min(Math.Abs(x - pad), Math.Abs(x + layout.Width - right)),
+                Math.Min(Math.Abs(y - pad), Math.Abs(y + layout.Height - bottom)));
             score += nearestEdge * 0.05;
 
-            double distFromCenter = Math.Sqrt(Math.Pow(currentX - screenCenterX, 2) + Math.Pow(currentY - screenCenterY, 2));
-            score += distFromCenter * 0.20;
+            score += Dist(currentX - centerX, currentY - centerY) * 0.20;
 
             double minDistToPlaced = double.MaxValue;
-            foreach (var placed in placedWindows)
+            foreach (var p in placed)
             {
-                double dx = Math.Max(0, Math.Max(placed.X - (x + layout.Width), x - (placed.X + placed.Width)));
-                double dy = Math.Max(0, Math.Max(placed.Y - (y + layout.Height), y - (placed.Y + placed.Height)));
-                double dist = Math.Sqrt(dx * dx + dy * dy);
-                minDistToPlaced = Math.Min(minDistToPlaced, dist);
+                double dx = Math.Max(0, Math.Max(p.X - (x + layout.Width), x - (p.X + p.Width)));
+                double dy = Math.Max(0, Math.Max(p.Y - (y + layout.Height), y - (p.Y + p.Height)));
+                minDistToPlaced = Math.Min(minDistToPlaced, Dist(dx, dy));
             }
             score += minDistToPlaced * 0.05;
 
             score += rng.NextDouble() * 3;
-
             return score;
         }
 
-        private double CalculateQuadrantScore(double currentX, double currentY, double screenCenterX,
-            double screenCenterY, List<Rect> placedWindows)
+        private static double CalculateQuadrantScore(double currentX, double currentY, double centerX, double centerY, List<Rect> placed)
         {
-            int topLeftQuad = placedWindows.Count(p => p.X + p.Width / 2 < screenCenterX && p.Y + p.Height / 2 < screenCenterY);
-            int topRightQuad = placedWindows.Count(p => p.X + p.Width / 2 >= screenCenterX && p.Y + p.Height / 2 < screenCenterY);
-            int bottomLeftQuad = placedWindows.Count(p => p.X + p.Width / 2 < screenCenterX && p.Y + p.Height / 2 >= screenCenterY);
-            int bottomRightQuad = placedWindows.Count(p => p.X + p.Width / 2 >= screenCenterX && p.Y + p.Height / 2 >= screenCenterY);
-
-            int minQuadCount = Math.Min(Math.Min(topLeftQuad, topRightQuad), Math.Min(bottomLeftQuad, bottomRightQuad));
-
-            bool isTopLeft = currentX < screenCenterX && currentY < screenCenterY;
-            bool isTopRight = currentX >= screenCenterX && currentY < screenCenterY;
-            bool isBottomLeft = currentX < screenCenterX && currentY >= screenCenterY;
-            bool isBottomRight = currentX >= screenCenterX && currentY >= screenCenterY;
-
-            if ((isTopLeft && topLeftQuad == minQuadCount) ||
-                (isTopRight && topRightQuad == minQuadCount) ||
-                (isBottomLeft && bottomLeftQuad == minQuadCount) ||
-                (isBottomRight && bottomRightQuad == minQuadCount))
+            int tl = 0, tr = 0, bl = 0, br = 0;
+            foreach (var p in placed)
             {
-                return -1000;
+                bool left = p.X + p.Width / 2 < centerX, top = p.Y + p.Height / 2 < centerY;
+                if (left && top) tl++; else if (!left && top) tr++; else if (left) bl++; else br++;
             }
+            int min = Math.Min(Math.Min(tl, tr), Math.Min(bl, br));
 
-            return 0;
+            bool isLeft = currentX < centerX, isTop = currentY < centerY;
+            int mine = isLeft ? (isTop ? tl : bl) : (isTop ? tr : br);
+            return mine == min ? -1000 : 0;
         }
 
-        private List<WindowLayout> AssignWindowsToLayouts(List<WindowInfo> windows, List<WindowLayout> layouts)
+        /// <summary>
+        /// Gives each window the slot closest to its real position, fitted to the
+        /// window's aspect ratio. Returned in the input (Z) order.
+        /// </summary>
+        private static List<WindowLayout> AssignWindowsToLayouts(List<WindowInfo> windows, List<WindowLayout> layouts, Context ctx)
         {
-            var windowToLayoutMap = new Dictionary<WindowInfo, WindowLayout>();
-            var availableLayouts = new List<WindowLayout>(layouts);
+            var assigned = new Dictionary<WindowInfo, WindowLayout>();
+            var available = new List<WindowLayout>(layouts);
 
             foreach (var win in windows)
             {
-                double winCenterX = (win.OriginalRect.Left + win.OriginalRect.Right) / 2.0;
-                double winCenterY = (win.OriginalRect.Top + win.OriginalRect.Bottom) / 2.0;
+                double wx = (win.FrameRect.Left + win.FrameRect.Right) / 2.0 - ctx.OriginX;
+                double wy = (win.FrameRect.Top + win.FrameRect.Bottom) / 2.0 - ctx.OriginY;
 
-                WindowLayout? closestLayout = null;
-                double minDistance = double.MaxValue;
+                var closest = available
+                    .OrderBy(l => Dist(l.X + l.Width / 2 - wx, l.Y + l.Height / 2 - wy))
+                    .FirstOrDefault();
+                if (closest == null) continue;
 
-                foreach (var layout in availableLayouts)
-                {
-                    double layoutCenterX = layout.X + (layout.Width / 2.0);
-                    double layoutCenterY = layout.Y + (layout.Height / 2.0);
-
-                    double dx = layoutCenterX - winCenterX;
-                    double dy = layoutCenterY - winCenterY;
-                    double distance = Math.Sqrt(dx * dx + dy * dy);
-
-                    if (distance < minDistance)
-                    {
-                        minDistance = distance;
-                        closestLayout = layout;
-                    }
-                }
-
-                if (closestLayout != null)
-                {
-                    windowToLayoutMap[win] = closestLayout;
-                    availableLayouts.Remove(closestLayout);
-                }
+                assigned[win] = closest;
+                available.Remove(closest);
             }
 
-            var finalLayouts = new List<WindowLayout>();
-
+            var result = new List<WindowLayout>();
             foreach (var win in windows)
             {
-                if (!windowToLayoutMap.ContainsKey(win)) continue;
+                if (!assigned.TryGetValue(win, out var slot)) continue;
 
-                var assignedLayout = windowToLayoutMap[win];
-                var r = win.OriginalRect;
-                double origW = r.Right - r.Left;
-                double origH = r.Bottom - r.Top;
-                double windowAspectRatio = origW / origH;
-                double layoutAspectRatio = assignedLayout.Width / assignedLayout.Height;
+                double windowAspect = (double)win.Width / Math.Max(1, win.Height);
+                double slotAspect = slot.Width / Math.Max(1, slot.Height);
+                double w, h;
+                if (windowAspect > slotAspect) { w = slot.Width; h = w / windowAspect; }
+                else { h = slot.Height; w = h * windowAspect; }
 
-                double newWidth, newHeight;
-
-                if (windowAspectRatio > layoutAspectRatio)
-                {
-                    newWidth = assignedLayout.Width;
-                    newHeight = newWidth / windowAspectRatio;
-                }
-                else
-                {
-                    newHeight = assignedLayout.Height;
-                    newWidth = newHeight * windowAspectRatio;
-                }
-
-                finalLayouts.Add(new WindowLayout
-                {
-                    Window = win,
-                    X = assignedLayout.X,
-                    Y = assignedLayout.Y,
-                    Width = newWidth,
-                    Height = newHeight,
-                    OrigWidth = origW,
-                    OrigHeight = origH
-                });
+                result.Add(new WindowLayout { Window = win, X = slot.X, Y = slot.Y, Width = w, Height = h });
             }
-
-            return finalLayouts;
+            return result;
         }
+
+        private static double Dist(double dx, double dy) => Math.Sqrt(dx * dx + dy * dy);
     }
 }

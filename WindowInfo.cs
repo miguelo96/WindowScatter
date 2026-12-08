@@ -1,51 +1,83 @@
 using System;
 using System.Windows.Controls;
-using System.Windows.Shapes;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class WindowInfo
+    internal sealed class WindowInfo
     {
         public IntPtr Handle;
         public string Title = string.Empty;
-        public RECT OriginalRect;
-        public bool WasMaximized;
+        public string ProcessName = string.Empty;
+
+        /// <summary>Visible frame, relative to the target monitor (physical px).</summary>
+        public RECT FrameRect;
+
+        /// <summary>
+        /// The visible frame inside the full window rect (which includes the
+        /// invisible resize borders), i.e. the DWM thumbnail source rect. Using it
+        /// makes the thumbnail line up exactly with the real window at the start
+        /// and end of the animation instead of being squeezed by ~7px borders.
+        /// </summary>
+        public RECT SourceRect;
+
+        public int Width => FrameRect.Width;
+        public int Height => FrameRect.Height;
     }
 
-    public class WindowThumb
+    /// <summary>A rectangle in physical pixels relative to the overlay's monitor.</summary>
+    internal struct ThumbRect
     {
-        public IntPtr WindowHandle { get; set; }
-        public IntPtr ThumbnailHandle { get; set; }
-        public bool WasMinimized { get; set; }
-        public Border ClickBorder { get; set; } = null!;
-        public Border HighlightBorder { get; set; } = null!;
-        public TextBlock TitleLabel { get; set; } = null!;
+        public double X, Y, W, H;
 
-        public double StartX { get; set; }
-        public double StartY { get; set; }
-        public double StartWidth { get; set; }
-        public double StartHeight { get; set; }
+        public ThumbRect(double x, double y, double w, double h) { X = x; Y = y; W = w; H = h; }
 
-        public double TargetX { get; set; }
-        public double TargetY { get; set; }
-        public double TargetWidth { get; set; }
-        public double TargetHeight { get; set; }
+        public double CenterX => X + W / 2;
+        public double CenterY => Y + H / 2;
 
-        public double CurrentX { get; set; }
-        public double CurrentY { get; set; }
-        public double CurrentWidth { get; set; }
-        public double CurrentHeight { get; set; }
+        /// <summary>Same center, scaled size.</summary>
+        public ThumbRect Scaled(double s) => new ThumbRect(CenterX - W * s / 2, CenterY - H * s / 2, W * s, H * s);
+
+        public static ThumbRect Lerp(ThumbRect a, ThumbRect b, double t) => new ThumbRect(
+            a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t,
+            a.W + (b.W - a.W) * t, a.H + (b.H - a.H) * t);
     }
 
-    internal class WindowLayout
+    internal sealed class WindowThumb
     {
         public WindowInfo Window = null!;
-        public double Width;
-        public double Height;
-        public double X;
-        public double Y;
-        public double OrigWidth;
-        public double OrigHeight;
+        public IntPtr WindowHandle => Window.Handle;
+
+        /// <summary>DWM thumbnail handle. Read by the animation thread.</summary>
+        public volatile IntPtr ThumbnailHandle;
+
+        /// <summary>Where the real window is.</summary>
+        public ThumbRect Original;
+        /// <summary>Where the thumbnail sits in the overview.</summary>
+        public ThumbRect Slot;
+
+        // Written by the animation thread, read by the UI thread once it settles.
+        public ThumbRect Current;
+        public ThumbRect AnimFrom;
+        public ThumbRect AnimTo;
+        /// <summary>Pops in (overshoot + fade) instead of moving; set per animation.</summary>
+        public volatile bool AnimPop;
+
+        /// <summary>DWM opacity (dimmed when filtered out).</summary>
+        public volatile byte Opacity = 255;
+
+        public bool MatchesFilter = true;
+
+        // WPF elements: hit target on the overlay, decorations on the chrome window.
+        public Border ClickTarget = null!;
+        public Border Highlight = null!;
+        public Border Label = null!;
+        public Image LabelIcon = null!;
+    }
+
+    internal sealed class WindowLayout
+    {
+        public WindowInfo Window = null!;
+        public double X, Y, Width, Height;
     }
 }

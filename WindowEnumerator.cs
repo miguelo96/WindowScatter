@@ -1,133 +1,158 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
+using System.IO;
 using System.Text;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class WindowEnumerator
+    /// <summary>
+    /// Lists the windows that Alt+Tab would show on a given monitor, top of the
+    /// Z-order first.
+    ///
+    /// Filtering is structural (owner, tool-window and no-activate styles, cloaking,
+    /// shell window classes, our own process) instead of by title substring: the
+    /// old check hid any window whose title merely contained e.g. "program manager"
+    /// or "windows input" (a browser tab, a document name).
+    /// </summary>
+    internal sealed class WindowEnumerator
     {
-        private const int MAX_WINDOWS = 20;
+        public const int MaxWindows = 30;
+        private const int MinSize = 50;
 
-        private readonly IntPtr ownerWindowHandle;
-
-        public WindowEnumerator(IntPtr ownerWindowHandle)
+        private static readonly HashSet<string> ExcludedClasses = new HashSet<string>(StringComparer.Ordinal)
         {
-            this.ownerWindowHandle = ownerWindowHandle;
-        }
+            "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow", "TopLevelWindowForOverflowXamlIsland",
+        };
 
-        public List<WindowInfo> EnumerateVisibleWindows(MonitorHelper.MonitorBounds targetMonitor)
+        private static readonly HashSet<string> ExcludedTitles = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "NVIDIA GeForce Overlay", "Default IME", "MSCTFIME UI", "GDI+ Window",
+        };
+
+        private readonly uint ownProcessId = (uint)Environment.ProcessId;
+        private readonly Dictionary<uint, string> processNames = new Dictionary<uint, string>();
+
+        public List<WindowInfo> EnumerateVisibleWindows(MonitorHelper.MonitorBounds monitor)
         {
             var windows = new List<WindowInfo>();
+            processNames.Clear(); // PIDs get reused; only cache within one pass
 
-            EnumWindows((h, l) =>
+            EnumWindows((h, _) =>
             {
                 try
                 {
-                    if (!IsWindowVisible(h) || IsIconic(h))
-                        return true;
-
-                    // Suspended UWP apps and other ghost windows report visible
-                    // but are cloaked by DWM - never actually on screen (#9).
-                    if (IsCloaked(h))
-                        return true;
-
-                    int len = GetWindowTextLength(h);
-                    if (len == 0) return true;
-
-                    var sb = new StringBuilder(len + 1);
-                    GetWindowText(h, sb, sb.Capacity);
-                    string title = sb.ToString();
-
-                    if (string.IsNullOrWhiteSpace(title) || IsExcludedWindow(title))
-                        return true;
-
-                    RECT rect;
-                    if (GetWindowRect(h, out rect))
-                    {
-                        RECT dwmRect = rect;
-                        if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out dwmRect, Marshal.SizeOf(typeof(RECT))) == 0)
-                        {
-                            rect = dwmRect;
-                        }
-
-                        int width = rect.Right - rect.Left;
-                        int height = rect.Bottom - rect.Top;
-
-                        if (width >= 100 && height >= 100)
-                        {
-                            if (MonitorHelper.IsWindowOnMonitor(rect, targetMonitor))
-                            {
-                                // Animation coordinates are relative to the selected monitor.
-                                RECT normalizedRect = new RECT
-                                {
-                                    Left = rect.Left - targetMonitor.Left,
-                                    Top = rect.Top - targetMonitor.Top,
-                                    Right = rect.Right - targetMonitor.Left,
-                                    Bottom = rect.Bottom - targetMonitor.Top
-                                };
-
-                                WINDOWPLACEMENT placement = new WINDOWPLACEMENT();
-                                placement.length = Marshal.SizeOf(placement);
-                                bool isMaximized = false;
-
-                                if (GetWindowPlacement(h, ref placement))
-                                {
-                                    isMaximized = (placement.showCmd == SW_SHOWMAXIMIZED);
-                                }
-
-                                windows.Add(new WindowInfo
-                                {
-                                    Handle = h,
-                                    Title = title,
-                                    OriginalRect = normalizedRect,
-                                    WasMaximized = isMaximized
-                                });
-                            }
-                        }
-                    }
+                    var info = TryCreate(h, monitor);
+                    if (info != null)
+                        windows.Add(info);
                 }
-                catch { }
-
-                return true;
+                catch (Exception ex)
+                {
+                    Log.Error("Enumerating window", ex);
+                }
+                return windows.Count < MaxWindows;
             }, IntPtr.Zero);
-
-            if (windows.Count > MAX_WINDOWS)
-                windows = windows.GetRange(0, MAX_WINDOWS);
 
             return windows;
         }
 
-        public List<WindowInfo> EnumerateVisibleWindows()
+        /// <summary>Whether Alt+Tab would list this window (any monitor).</summary>
+        public static bool IsSwitchable(IntPtr h)
         {
-            return EnumerateVisibleWindows(MonitorHelper.GetPrimaryMonitor());
+            if (!IsWindowVisible(h)) return false;
+            int ex = GetWindowLong(h, GWL_EXSTYLE);
+            if ((ex & WS_EX_APPWINDOW) == 0 &&
+                ((ex & WS_EX_TOOLWINDOW) != 0 || (ex & WS_EX_NOACTIVATE) != 0 || GetWindow(h, GW_OWNER) != IntPtr.Zero))
+                return false;
+            if (IsCloaked(h)) return false;
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == (uint)Environment.ProcessId) return false;
+            if (string.IsNullOrWhiteSpace(GetWindowTitle(h))) return false;
+            return !ExcludedClasses.Contains(GetWindowClass(h));
         }
 
-        private bool IsExcludedWindow(string title)
+        private WindowInfo? TryCreate(IntPtr h, MonitorHelper.MonitorBounds monitor)
         {
-            var lower = title.ToLower();
-            return lower.Contains("window scatter") ||
-                    lower.Contains("program manager") ||
-                    lower.Contains("microsoft text input") ||
-                    lower.Contains("windows input") ||
-                    lower.Contains("nvidia geforce") ||
-                    title == "Default IME" ||
-                    title == "MSCTFIME UI" ||
-                    title == "GDI+ Window";
-        }
+            if (!IsWindowVisible(h) || IsIconic(h))
+                return null;
 
-        private static bool IsCloaked(IntPtr h)
-        {
-            try
+            int ex = GetWindowLong(h, GWL_EXSTYLE);
+            bool appWindow = (ex & WS_EX_APPWINDOW) != 0;
+            if (!appWindow)
             {
-                int cloaked;
-                if (DwmGetWindowAttributeInt(h, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0)
-                    return cloaked != 0;
+                if ((ex & WS_EX_TOOLWINDOW) != 0 || (ex & WS_EX_NOACTIVATE) != 0)
+                    return null;
+                if (GetWindow(h, GW_OWNER) != IntPtr.Zero)
+                    return null;
             }
-            catch { }
 
-            return false;
+            if (IsCloaked(h))
+                return null;
+
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == ownProcessId)
+                return null;
+
+            string title = GetWindowTitle(h);
+            if (string.IsNullOrWhiteSpace(title) || ExcludedTitles.Contains(title))
+                return null;
+
+            if (ExcludedClasses.Contains(GetWindowClass(h)))
+                return null;
+
+            if (!GetWindowRect(h, out RECT windowRect) || !TryGetFrameBounds(h, out RECT frame))
+                return null;
+
+            if (frame.Width < MinSize || frame.Height < MinSize)
+                return null;
+
+            if (!MonitorHelper.IsWindowOnMonitor(frame, monitor))
+                return null;
+
+            return new WindowInfo
+            {
+                Handle = h,
+                Title = title.Trim(),
+                ProcessName = GetProcessName(pid),
+                FrameRect = new RECT
+                {
+                    Left = frame.Left - monitor.Left,
+                    Top = frame.Top - monitor.Top,
+                    Right = frame.Right - monitor.Left,
+                    Bottom = frame.Bottom - monitor.Top
+                },
+                SourceRect = new RECT
+                {
+                    Left = Math.Max(0, frame.Left - windowRect.Left),
+                    Top = Math.Max(0, frame.Top - windowRect.Top),
+                    Right = Math.Max(0, frame.Left - windowRect.Left) + frame.Width,
+                    Bottom = Math.Max(0, frame.Top - windowRect.Top) + frame.Height
+                }
+            };
+        }
+
+        private string GetProcessName(uint pid)
+        {
+            if (processNames.TryGetValue(pid, out string? cached))
+                return cached;
+
+            string name = string.Empty;
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hProc != IntPtr.Zero)
+            {
+                try
+                {
+                    var sb = new StringBuilder(1024);
+                    int size = sb.Capacity;
+                    if (QueryFullProcessImageName(hProc, 0, sb, ref size))
+                        name = Path.GetFileNameWithoutExtension(sb.ToString());
+                }
+                finally { CloseHandle(hProc); }
+            }
+
+            processNames[pid] = name;
+            return name;
         }
     }
 }

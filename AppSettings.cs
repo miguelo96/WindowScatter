@@ -1,7 +1,8 @@
 using System;
 using System.IO;
-using System.Text.Json;
 using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WindowScatter
 {
@@ -11,50 +12,157 @@ namespace WindowScatter
         public bool EnableHotCorners { get; set; } = true;
         public string HotCornerPosition { get; set; } = "TopLeft";
         public int HotCornerDelay { get; set; } = 500;
+
+        /// <summary>Hot corner does nothing while a fullscreen app (game, video) is in front.</summary>
+        public bool DisableHotCornerInFullscreen { get; set; } = true;
+
+        /// <summary>Duration of the scatter/return animation, in seconds.</summary>
         public double AnimationSpeed { get; set; } = 0.25;
+
+        /// <summary>How much the desktop is darkened behind the thumbnails (0 = none, 1 = black).</summary>
+        public double BackgroundDim { get; set; } = 0.35;
+
+        public bool ShowWindowTitles { get; set; } = true;
+
+        /// <summary>
+        /// Keep a live wallpaper (Wallpaper Engine, Lively) animating behind the overview
+        /// even when a maximized window would normally pause it.
+        /// </summary>
+        public bool KeepWallpaperAnimating { get; set; } = true;
 
         /// <summary>Launch automatically at logon (HKCU Run key). Applied on startup.</summary>
         public bool RunOnStartup { get; set; } = false;
 
-        /// <summary>"auto" = DirectComposition when supported, "dcomp" = force-on, "legacy" = force old DWM-thumbnail path.</summary>
-        public string Renderer { get; set; } = "auto";
+        public static readonly string[] CornerNames = { "TopLeft", "TopRight", "BottomLeft", "BottomRight" };
 
-        private static string SettingsPath => Path.Combine(
-            AppDomain.CurrentDomain.BaseDirectory, "settings.json");
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+            PropertyNameCaseInsensitive = true,
+            NumberHandling = JsonNumberHandling.AllowReadingFromString,
+            // Keep "Win+W" readable instead of "Win+W".
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
 
-        public static AppSettings Load()
+        /// <summary>
+        /// settings.json next to the executable (portable), unless that folder is
+        /// not writable (e.g. Program Files), in which case %APPDATA%\WindowScatter.
+        /// </summary>
+        public static string SettingsPath { get; } = ResolveSettingsPath();
+
+        private static string ResolveSettingsPath()
+        {
+            string local = Path.Combine(AppContext.BaseDirectory, "settings.json");
+            if (File.Exists(local) || IsDirectoryWritable(AppContext.BaseDirectory))
+                return local;
+
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WindowScatter");
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, "settings.json");
+        }
+
+        private static bool IsDirectoryWritable(string dir)
         {
             try
             {
-                if (File.Exists(SettingsPath))
+                string probe = Path.Combine(dir, $".write-test-{Guid.NewGuid():N}");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Loads settings. A missing file is created with defaults; a file that
+        /// fails to parse is left untouched (previously it was silently
+        /// overwritten with defaults, destroying the user's edits).
+        /// </summary>
+        public static AppSettings Load(bool writeBack = false)
+        {
+            AppSettings? settings = null;
+            bool exists = File.Exists(SettingsPath);
+
+            if (exists)
+            {
+                try
                 {
-                    string json = File.ReadAllText(SettingsPath);
-                    return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                    settings = JsonSerializer.Deserialize<AppSettings>(ReadShared(SettingsPath), JsonOptions);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"settings.json is invalid, using defaults (file left as is)", ex);
+                    return new AppSettings().Normalize();
                 }
             }
-            catch { }
 
-            var defaultSettings = new AppSettings();
-            defaultSettings.Save();
-            return defaultSettings;
+            settings = (settings ?? new AppSettings()).Normalize();
+
+            // Fill in keys added by newer versions so they're discoverable.
+            if (!exists || writeBack)
+                settings.Save();
+
+            return settings;
+        }
+
+        /// <summary>For live reloads: null when the file is missing or invalid, so the caller keeps what it has.</summary>
+        public static AppSettings? TryLoadExisting(out string? error)
+        {
+            error = null;
+            try
+            {
+                if (!File.Exists(SettingsPath)) return null;
+                return JsonSerializer.Deserialize<AppSettings>(ReadShared(SettingsPath), JsonOptions)?.Normalize();
+            }
+            catch (Exception ex)
+            {
+                error = ex is JsonException je ? $"line {je.LineNumber + 1}: {je.Message.Split('.')[0]}" : ex.Message;
+                Log.Error("Reloading settings.json", ex);
+                return null;
+            }
+        }
+
+        private static string ReadShared(string path)
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(fs);
+            return reader.ReadToEnd();
+        }
+
+        /// <summary>Clamps out-of-range values instead of letting them break the app.</summary>
+        public AppSettings Normalize()
+        {
+            if (string.IsNullOrWhiteSpace(Hotkey) || !HotkeyParser.TryParse(Hotkey, out _))
+            {
+                Log.Info($"Invalid hotkey '{Hotkey}', falling back to Win+W");
+                Hotkey = "Win+W";
+            }
+
+            string? corner = Array.Find(CornerNames, c => string.Equals(c, HotCornerPosition?.Trim(), StringComparison.OrdinalIgnoreCase));
+            HotCornerPosition = corner ?? "TopLeft";
+
+            HotCornerDelay = Math.Clamp(HotCornerDelay, 0, 10000);
+            if (double.IsNaN(AnimationSpeed)) AnimationSpeed = 0.25;
+            AnimationSpeed = Math.Clamp(AnimationSpeed, 0.0, 3.0);
+            if (double.IsNaN(BackgroundDim)) BackgroundDim = 0.35;
+            BackgroundDim = Math.Clamp(BackgroundDim, 0.0, 1.0);
+            return this;
         }
 
         public void Save()
         {
             try
             {
-                var options = new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-                };
-
-                string json = JsonSerializer.Serialize(this, options);
-                File.WriteAllText(SettingsPath, json);
+                string json = JsonSerializer.Serialize(this, JsonOptions);
+                string tmp = SettingsPath + ".tmp";
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, SettingsPath, overwrite: true);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Failed to save settings: {ex.Message}");
+                Log.Error("Failed to save settings", ex);
             }
         }
 
@@ -63,30 +171,34 @@ namespace WindowScatter
 
         /// <summary>
         /// Makes the registry match <see cref="RunOnStartup"/> so the app (including
-        /// the plain .exe release) survives restarts (#15).
+        /// the plain .exe release) survives restarts.
         /// </summary>
         public void ApplyRunOnStartup()
         {
             try
             {
-                string? exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+                string? exePath = Environment.ProcessPath;
                 if (string.IsNullOrEmpty(exePath))
                     return;
 
-                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true))
-                {
-                    if (key == null)
-                        return;
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+                if (key == null)
+                    return;
 
-                    if (RunOnStartup)
-                        key.SetValue(RunValueName, "\"" + exePath + "\"");
-                    else if (key.GetValue(RunValueName) != null)
-                        key.DeleteValue(RunValueName, throwOnMissingValue: false);
+                string wanted = "\"" + exePath + "\"";
+                if (RunOnStartup)
+                {
+                    if (!string.Equals(key.GetValue(RunValueName) as string, wanted, StringComparison.OrdinalIgnoreCase))
+                        key.SetValue(RunValueName, wanted);
+                }
+                else if (key.GetValue(RunValueName) != null)
+                {
+                    key.DeleteValue(RunValueName, throwOnMissingValue: false);
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Failed to apply RunOnStartup: {ex.Message}");
+                Log.Error("Failed to apply RunOnStartup", ex);
             }
         }
     }

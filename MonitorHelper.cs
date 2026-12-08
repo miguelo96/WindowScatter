@@ -4,143 +4,110 @@ using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class MonitorHelper
+    internal static class MonitorHelper
     {
-        [DllImport("user32.dll")]
-        private static extern bool GetCursorPos(out POINT lpPoint);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
-
-        [DllImport("user32.dll")]
-        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
-
-        private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
-        private const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct POINT
+        public sealed class MonitorBounds
         {
-            public int X;
-            public int Y;
-        }
+            public IntPtr Handle { get; init; }
+            public int Left { get; init; }
+            public int Top { get; init; }
+            public int Width { get; init; }
+            public int Height { get; init; }
+            public bool IsPrimary { get; init; }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MONITORINFO
-        {
-            public int cbSize;
-            public RECT rcMonitor;
-            public RECT rcWork;
-            public uint dwFlags;
-        }
-
-        public class MonitorBounds
-        {
-            public int Left { get; set; }
-            public int Top { get; set; }
-            public int Width { get; set; }
-            public int Height { get; set; }
-            public bool IsPrimary { get; set; }
+            /// <summary>
+            /// The part of the monitor not covered by a docked (always-visible) taskbar,
+            /// relative to the monitor. Equal to the whole monitor with auto-hide on.
+            /// </summary>
+            public ThumbRect WorkArea { get; init; }
 
             public int Right => Left + Width;
             public int Bottom => Top + Height;
 
-            public override string ToString()
-            {
-                return $"Monitor: {Width}x{Height} at ({Left},{Top}) {(IsPrimary ? "[PRIMARY]" : "")}";
-            }
+            public override string ToString() =>
+                $"Monitor: {Width}x{Height} at ({Left},{Top}){(IsPrimary ? " [PRIMARY]" : "")}";
         }
 
         public static MonitorBounds GetMonitorFromCursor()
         {
-            POINT cursorPos;
-            if (!GetCursorPos(out cursorPos))
-            {
-                return GetPrimaryMonitor();
-            }
-
-            return GetMonitorFromPoint(cursorPos.X, cursorPos.Y);
+            return GetCursorPos(out POINT p) ? GetMonitorFromPoint(p.X, p.Y) : GetPrimaryMonitor();
         }
 
         public static MonitorBounds GetMonitorFromPoint(int x, int y)
         {
-            POINT pt = new POINT { X = x, Y = y };
-            IntPtr hMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-            return GetMonitorBounds(hMonitor);
+            return GetMonitorBounds(MonitorFromPoint(new POINT { X = x, Y = y }, MONITOR_DEFAULTTONEAREST));
         }
 
         public static MonitorBounds GetPrimaryMonitor()
         {
-            POINT point = new POINT { X = 0, Y = 0 };
-            IntPtr hMonitor = MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY);
-            return GetMonitorBounds(hMonitor);
+            return GetMonitorBounds(MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY));
         }
 
         /// <summary>
-        /// Effective DPI scale (dpi/96) for the monitor containing the given bounds'
-        /// center. Used to convert physical pixels (Win32/DWM space) to WPF DIPs.
-        /// Returns 1.0 when the DPI cannot be determined (e.g. older Windows).
+        /// Effective DPI scale (dpi/96) of a monitor. Win32/DWM coordinates are
+        /// physical pixels; WPF works in DIPs. Returns 1.0 when unknown.
         /// </summary>
         public static double GetDpiScaleForMonitor(MonitorBounds monitor)
         {
-            return GetDpiScaleAtPoint(
-                monitor.Left + monitor.Width / 2,
-                monitor.Top + monitor.Height / 2);
+            try
+            {
+                IntPtr h = monitor.Handle;
+                if (h == IntPtr.Zero)
+                    h = MonitorFromPoint(new POINT { X = monitor.Left + monitor.Width / 2, Y = monitor.Top + monitor.Height / 2 }, MONITOR_DEFAULTTONEAREST);
+                if (h != IntPtr.Zero && GetDpiForMonitor(h, 0, out uint dpiX, out _) == 0 && dpiX > 0)
+                    return dpiX / 96.0;
+            }
+            catch { }
+            return 1.0;
         }
 
-        public static double GetDpiScaleAtPoint(int x, int y)
+        /// <summary>Refresh interval of a monitor in ms (16.67 for 60Hz); 60Hz if unknown.</summary>
+        public static double GetRefreshPeriodMs(MonitorBounds monitor)
         {
             try
             {
-                POINT pt = new POINT { X = x, Y = y };
-                IntPtr hMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-                if (hMonitor != IntPtr.Zero)
+                var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>(), szDevice = string.Empty };
+                if (monitor.Handle != IntPtr.Zero && GetMonitorInfoEx(monitor.Handle, ref info))
                 {
-                    uint dpiX, dpiY;
-                    if (GetDpiForMonitor(hMonitor, 0, out dpiX, out dpiY) == 0 && dpiX > 0)
-                        return dpiX / 96.0;
+                    var mode = new DEVMODE { dmDeviceName = string.Empty, dmFormName = string.Empty, dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                    // 0 or 1 means "hardware default", i.e. unknown.
+                    if (EnumDisplaySettings(info.szDevice, ENUM_CURRENT_SETTINGS, ref mode) && mode.dmDisplayFrequency > 1)
+                        return 1000.0 / mode.dmDisplayFrequency;
                 }
             }
             catch { }
-
-            return 1.0;
+            return 1000.0 / 60;
         }
 
         private static MonitorBounds GetMonitorBounds(IntPtr hMonitor)
         {
-            MONITORINFO info = new MONITORINFO();
-            info.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
-
-            if (GetMonitorInfo(hMonitor, ref info))
+            var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (hMonitor != IntPtr.Zero && GetMonitorInfo(hMonitor, ref info))
             {
                 return new MonitorBounds
                 {
+                    Handle = hMonitor,
                     Left = info.rcMonitor.Left,
                     Top = info.rcMonitor.Top,
-                    Width = info.rcMonitor.Right - info.rcMonitor.Left,
-                    Height = info.rcMonitor.Bottom - info.rcMonitor.Top,
-                    IsPrimary = (info.dwFlags & 0x00000001) != 0
+                    Width = info.rcMonitor.Width,
+                    Height = info.rcMonitor.Height,
+                    IsPrimary = (info.dwFlags & 0x1) != 0,
+                    WorkArea = info.rcWork.Width > 0 && info.rcWork.Height > 0
+                        ? new ThumbRect(info.rcWork.Left - info.rcMonitor.Left, info.rcWork.Top - info.rcMonitor.Top, info.rcWork.Width, info.rcWork.Height)
+                        : new ThumbRect(0, 0, info.rcMonitor.Width, info.rcMonitor.Height),
                 };
             }
 
-            return new MonitorBounds
-            {
-                Left = 0,
-                Top = 0,
-                Width = (int)System.Windows.SystemParameters.PrimaryScreenWidth,
-                Height = (int)System.Windows.SystemParameters.PrimaryScreenHeight,
-                IsPrimary = true
-            };
+            int w = (int)System.Windows.SystemParameters.PrimaryScreenWidth, h = (int)System.Windows.SystemParameters.PrimaryScreenHeight;
+            return new MonitorBounds { Width = w, Height = h, IsPrimary = true, WorkArea = new ThumbRect(0, 0, w, h) };
         }
 
+        /// <summary>A window belongs to the monitor its center is on, so large windows land on exactly one.</summary>
         public static bool IsWindowOnMonitor(RECT windowRect, MonitorBounds monitor)
         {
-            // Use the window center so large windows are assigned to a single monitor.
-            int centerX = (windowRect.Left + windowRect.Right) / 2;
-            int centerY = (windowRect.Top + windowRect.Bottom) / 2;
-
-            return centerX >= monitor.Left && centerX < monitor.Right &&
-                   centerY >= monitor.Top && centerY < monitor.Bottom;
+            int cx = windowRect.Left + windowRect.Width / 2;
+            int cy = windowRect.Top + windowRect.Height / 2;
+            return cx >= monitor.Left && cx < monitor.Right && cy >= monitor.Top && cy < monitor.Bottom;
         }
     }
 }

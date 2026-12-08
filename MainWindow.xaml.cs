@@ -1,844 +1,910 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
+    /// <summary>
+    /// The full-screen overlay. It is never closed, only shown and hidden; the
+    /// app lives in the tray between uses.
+    /// </summary>
     public partial class MainWindow : Window
     {
-        private WindowAnimationManager animationManager = null!;
-        private ThumbnailManager thumbnailManager = null!;
-        private WindowEnumerator windowEnumerator = null!;
-        private WindowSwitcher? windowSwitcher;
-        private WallpaperManager wallpaperManager = null!;
-        private HotCornerManager hotCornerManager = null!;
-        private DesktopCaptureManager desktopCaptureManager = null!;
-        private bool useDesktopCapture = true;
+        private enum OverlayState { Hidden, Opening, Open, Closing }
 
-        private List<WindowThumb> windowThumbs = new List<WindowThumb>();
-        private List<WindowLayout>? cachedLayouts;
-        private List<IntPtr>? lastWindowHandles;
-        private IntPtr selectedWindowHandle = IntPtr.Zero;
-        private Random rng = new Random();
-
-        private bool isScatterActive = false;
-        private bool isTransitioning = false;
-        private object transitionLock = new object();
-
-        private IntPtr hookID = IntPtr.Zero;
-        private LowLevelKeyboardProc hookCallback;
-        private HotkeyParser configuredHotkey;
-        private bool isWinKeyPressed = false;
-        private bool isCtrlPressed = false;
-        private bool isAltPressed = false;
-        private bool isShiftPressed = false;
-        private bool suppressStartMenu = false;
-        private DateTime startMenuSuppressionStart;
-
-        private HwndSource? hwndSource;
-        private DispatcherTimer? wallpaperCheckTimer;
-        private string? lastWallpaperPath;
-
-
-        private DateTime lastActivationTime = DateTime.MinValue;
-        private const double IDLE_THRESHOLD_SECONDS = 2.0;
-
-        // While idle with no input, Windows power-throttles the process and a 250ms
-        // animation finishes before the CPU ramps back up. Boost priority while the
-        // overlay is open and restore the original class when it closes.
-        private readonly System.Diagnostics.ProcessPriorityClass normalPriorityClass =
-            System.Diagnostics.Process.GetCurrentProcess().PriorityClass;
-
-        private bool timerPeriodActive;
-
-        // Working-set floor while the overlay is open (see ApplyWorkingSetFloor).
-        private UIntPtr origWsMin;
-        private UIntPtr origWsMax;
-        private ulong wsFloorMinBytes;
-        private bool wsFloorApplied;
+        private OverlayState state = OverlayState.Hidden;
+        private bool scatterStarted;
+        private bool pendingDismiss;
+        private bool shuttingDown;
 
         private AppSettings settings;
+        private readonly KeyboardHook keyboardHook;
+        private readonly HotCornerManager hotCorners;
+        private readonly TrayIcon tray;
+        private readonly WindowEnumerator enumerator = new WindowEnumerator();
+        private readonly DesktopCaptureManager desktop = new DesktopCaptureManager();
+        private readonly PerformanceBoost boost = new PerformanceBoost();
+        private readonly WallpaperManager wallpaper;
+        private readonly WindowAnimationManager animation;
+        private readonly OverlayChromeWindow chrome = new OverlayChromeWindow();
+        private readonly WindowWatcher watcher;
+        private readonly WallpaperKeeper wallpaperKeeper = new WallpaperKeeper();
+        private bool decorationsHidden;
+        private WindowThumb? selectOnLand;
+        private ThumbnailManager thumbs = null!;
+        private IntPtr hwnd;
 
-        // Effective DPI scale (dpi/96) of the monitor the overlay is currently on.
-        // Layout/DWM coordinates are physical pixels; WPF children are DIPs (#10).
-        private double currentDpiScale = 1.0;
+        private MonitorHelper.MonitorBounds monitor = MonitorHelper.GetPrimaryMonitor();
+        private double dpiScale = 1.0;
+        private double refreshPeriodMs = 1000.0 / 60;
+        private WindowThumb? selected;
+        private string filter = string.Empty;
+        private IntPtr previousForeground;
 
-        private System.Windows.Forms.NotifyIcon? trayIcon;
+        // Desktop background opacity, animated between 255 and the dim level.
+        private volatile byte desktopOpacity = 255;
+
+        private FileSystemWatcher? settingsWatcher;
+        private DispatcherTimer? settingsReloadTimer;
 
         public MainWindow()
         {
             InitializeComponent();
 
-            settings = AppSettings.Load();
-            configuredHotkey = HotkeyParser.Parse(settings.Hotkey);
-
-            // Covers the plain .exe release too: registry follows settings (#15).
+            settings = AppSettings.Load(writeBack: true);
             settings.ApplyRunOnStartup();
-            SetupTrayIcon();
 
-            this.Topmost = true;
-            this.ShowActivated = true;
-            this.Focusable = true;
-            this.WindowStyle = WindowStyle.None;
-            this.ResizeMode = ResizeMode.NoResize;
-            this.AllowsTransparency = false;
+            wallpaper = new WallpaperManager(BackgroundImage);
+            animation = new WindowAnimationManager(Dispatcher);
+            watcher = new WindowWatcher(Dispatcher);
+            watcher.Changed += SyncWindows;
+            watcher.ForegroundChanged += OnForegroundChanged;
 
-            this.Width = SystemParameters.PrimaryScreenWidth;
-            this.Height = SystemParameters.PrimaryScreenHeight - 1;
-            this.Left = 0;
-            this.Top = 0;
+            keyboardHook = new KeyboardHook(HotkeyParser.Parse(settings.Hotkey));
+            keyboardHook.HotkeyPressed += () => Dispatcher.BeginInvoke(new Action(Toggle));
+            keyboardHook.OverlayKey += (vk, shift) => Dispatcher.BeginInvoke(new Action(() => HandleOverlayKey(vk, shift)));
+            if (!keyboardHook.IsInstalled)
+                Log.Info("Keyboard hook unavailable; hotkey disabled, overlay keys handled by WPF");
 
-            desktopCaptureManager = new DesktopCaptureManager(BackgroundImage, this);
-            wallpaperManager = new WallpaperManager(BackgroundImage, this);
-
-            this.Loaded += OnWindowLoaded;
-
-            hookCallback = HookCallback;
-            hookID = SetHook(hookCallback);
-
-            hotCornerManager = new HotCornerManager(settings, async () =>
+            hotCorners = new HotCornerManager(() => settings, () =>
             {
-                await Dispatcher.InvokeAsync(async () =>
-                {
-                    // Already open: dwelling in the corner must not re-scatter
-                    // (not even the bring-to-front fallback - just stay quiet).
-                    if (this.Visibility == Visibility.Visible)
-                        return;
-
-                    if (CanActivateScatter())
-                    {
-                        await StartScatterAsync();
-                    }
-                });
+                if (state == OverlayState.Hidden) Open();
             });
-            hotCornerManager.Start();
+
+            tray = new TrayIcon(
+                onScatter: () => Dispatcher.BeginInvoke(new Action(Toggle)),
+                updateSettings: UpdateSettings,
+                onExit: () => Application.Current.Shutdown());
+
+            ScatterCanvas.MouseDown += ScatterCanvas_MouseDown;
+            KeyDown += MainWindow_KeyDown;
+            // Clicking the overlay raises it over the taskbar again.
+            Activated += (_, _) => { if (state != OverlayState.Hidden) RaiseTaskbars(); };
+
+            SystemEvents.DisplaySettingsChanged += OnDisplayOrSessionChanged;
+            SystemEvents.SessionSwitch += OnDisplayOrSessionChanged;
+            SystemEvents.PowerModeChanged += OnDisplayOrSessionChanged;
+
+            ApplySettings();
+            WatchSettingsFile();
         }
 
-        #region Initialization
-
-        private void OnWindowLoaded(object? sender, RoutedEventArgs e)
+        /// <summary>
+        /// Creates the window handle without showing anything. The old version
+        /// showed the overlay at startup and hid it on Loaded, which flashed a
+        /// black full-screen window every time the app launched.
+        /// </summary>
+        public void Initialize()
         {
-            var helper = new WindowInteropHelper(this);
-            helper.EnsureHandle();
+            Left = -32000;
+            Top = -32000;
+            Width = 100;
+            Height = 100;
+            hwnd = new WindowInteropHelper(this).EnsureHandle();
 
-            animationManager = new WindowAnimationManager(windowThumbs);
-            thumbnailManager = new ThumbnailManager(ScatterCanvas, windowThumbs, helper.Handle, OnWindowClicked, OnWindowHovered);
-            windowEnumerator = new WindowEnumerator(helper.Handle);
+            int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
+            SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW);
 
-            animationManager.OnScatterComplete = () =>
+            thumbs = new ThumbnailManager(hwnd, ScatterCanvas, chrome.Surface);
+            thumbs.ThumbClicked += OnThumbClicked;
+            thumbs.ThumbHovered += OnThumbHovered;
+
+            new WindowInteropHelper(chrome).EnsureHandle();
+            chrome.AttachTo(hwnd);
+            wallpaperKeeper.RecoverFromPreviousRun();
+
+            Log.Info($"Started. Hotkey {keyboardHook.Hotkey}, settings at {AppSettings.SettingsPath}");
+        }
+
+        #region Settings
+
+        private void ApplySettings()
+        {
+            keyboardHook.Hotkey = HotkeyParser.Parse(settings.Hotkey);
+            hotCorners.Refresh();
+            tray.Update(settings, keyboardHook.Hotkey.ToString());
+        }
+
+        private void UpdateSettings(Action<AppSettings> change)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                try { thumbnailManager.SyncClickBordersToThumbs(currentDpiScale); } catch { }
-            };
+                bool wasStartup = settings.RunOnStartup;
+                change(settings);
+                settings.Normalize();
+                settings.Save();
+                if (settings.RunOnStartup != wasStartup)
+                    settings.ApplyRunOnStartup();
+                ApplySettings();
+            }));
+        }
 
-            if (!useDesktopCapture)
+        /// <summary>Edits to settings.json take effect immediately, no restart needed.</summary>
+        private void WatchSettingsFile()
+        {
+            try
             {
-                wallpaperManager.SetWallpaperBackground();
-                SetupWallpaperMonitoring();
+                settingsReloadTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                settingsReloadTimer.Tick += (_, _) =>
+                {
+                    settingsReloadTimer.Stop();
+                    var loaded = AppSettings.TryLoadExisting(out string? error);
+                    if (loaded == null)
+                    {
+                        if (error != null)
+                            tray.ShowBalloon("settings.json has an error", $"Keeping the previous settings ({error}).");
+                        return;
+                    }
+                    bool startupChanged = loaded.RunOnStartup != settings.RunOnStartup;
+                    settings = loaded;
+                    if (startupChanged) settings.ApplyRunOnStartup();
+                    ApplySettings();
+                };
+
+                settingsWatcher = new FileSystemWatcher(Path.GetDirectoryName(AppSettings.SettingsPath)!, Path.GetFileName(AppSettings.SettingsPath))
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                };
+                FileSystemEventHandler onChange = (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    settingsReloadTimer.Stop();
+                    settingsReloadTimer.Start();
+                }));
+                settingsWatcher.Changed += onChange;
+                settingsWatcher.Created += onChange;
+                settingsWatcher.Renamed += (s, e) => onChange(s, e);
+                settingsWatcher.EnableRaisingEvents = true;
             }
-
-            this.Visibility = Visibility.Hidden;
+            catch (Exception ex)
+            {
+                Log.Error("Watching settings file", ex);
+            }
         }
 
         #endregion
 
-        #region Wallpaper Monitoring
+        #region Open / close
 
-        private void SetupWallpaperMonitoring()
+        /// <summary>Hotkey, tray click and --toggle: open when hidden, otherwise dismiss.</summary>
+        public void Toggle()
         {
-            wallpaperCheckTimer = new DispatcherTimer();
-            wallpaperCheckTimer.Interval = TimeSpan.FromSeconds(2);
-            wallpaperCheckTimer.Tick += (s, e) =>
-            {
-                string? currentPath = wallpaperManager.GetWallpaperPath();
-                if (currentPath != lastWallpaperPath && !string.IsNullOrEmpty(currentPath))
-                {
-                    lastWallpaperPath = currentPath;
-                    wallpaperManager.SetWallpaperBackground();
-                }
-            };
-            wallpaperCheckTimer.Start();
+            if (state == OverlayState.Hidden) Open();
+            else Dismiss(null);
         }
 
-        protected override void OnSourceInitialized(EventArgs e)
+        private async void Open()
         {
-            base.OnSourceInitialized(e);
-
-            hwndSource = PresentationSource.FromVisual(this) as HwndSource;
-            hwndSource?.AddHook(WndProc);
-
-            var hwnd = new WindowInteropHelper(this).Handle;
-
-            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-            exStyle |= WS_EX_TOOLWINDOW;
-            SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
-
-            if (!useDesktopCapture)
-                lastWallpaperPath = wallpaperManager.GetWallpaperPath();
-        }
-
-        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-        {
-            if (msg == WM_SETTINGCHANGE)
-            {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    string? newPath = wallpaperManager.GetWallpaperPath();
-                    if (newPath != lastWallpaperPath)
-                    {
-                        lastWallpaperPath = newPath;
-                        wallpaperManager.SetWallpaperBackground();
-                    }
-                }), DispatcherPriority.Background);
-            }
-
-            return IntPtr.Zero;
-        }
-
-        #endregion
-
-        #region Keyboard Hook
-
-        private IntPtr SetHook(LowLevelKeyboardProc proc)
-        {
-            using (var curProcess = System.Diagnostics.Process.GetCurrentProcess())
-            using (var curModule = curProcess.MainModule)
-            {
-                return SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(curModule?.ModuleName), 0);
-            }
-        }
-
-        private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-        {
-            if (nCode >= 0)
-            {
-                int vkCode = Marshal.ReadInt32(lParam);
-
-                if (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN)
-                {
-                    UpdateModifierKeyState(vkCode, true);
-
-                    if (vkCode == configuredHotkey.VirtualKeyCode && CheckModifiersMatch())
-                    {
-                        suppressStartMenu = true;
-                        startMenuSuppressionStart = DateTime.Now;
-
-                        this.Dispatcher.BeginInvoke(new Action(async () =>
-                        {
-                            if (CanActivateScatter())
-                            {
-                                await StartScatterAsync();
-                                await System.Threading.Tasks.Task.Delay(250);
-                                ReleaseModifierKeys();
-                            }
-                        }));
-
-                        return (IntPtr)1;
-                    }
-                }
-                else if (wParam == (IntPtr)WM_KEYUP || wParam == (IntPtr)WM_SYSKEYUP)
-                {
-                    if ((vkCode == VK_LWIN || vkCode == VK_RWIN) && suppressStartMenu)
-                    {
-                        if ((DateTime.Now - startMenuSuppressionStart).TotalMilliseconds < 500)
-                            return (IntPtr)1;
-
-                        suppressStartMenu = false;
-                    }
-
-                    UpdateModifierKeyState(vkCode, false);
-                }
-            }
-
-            return CallNextHookEx(hookID, nCode, wParam, lParam);
-        }
-
-        private void UpdateModifierKeyState(int vkCode, bool isPressed)
-        {
-            if (vkCode == VK_LWIN || vkCode == VK_RWIN)
-                isWinKeyPressed = isPressed;
-            if (vkCode == VK_CONTROL)
-                isCtrlPressed = isPressed;
-            if (vkCode == VK_MENU)
-                isAltPressed = isPressed;
-            if (vkCode == VK_SHIFT)
-                isShiftPressed = isPressed;
-        }
-
-        private bool CheckModifiersMatch()
-        {
-            bool winMatch = ((configuredHotkey.ModifierKeys & 0x08) != 0) == isWinKeyPressed;
-            bool ctrlMatch = ((configuredHotkey.ModifierKeys & 0x01) != 0) == isCtrlPressed;
-            bool altMatch = ((configuredHotkey.ModifierKeys & 0x02) != 0) == isAltPressed;
-            bool shiftMatch = ((configuredHotkey.ModifierKeys & 0x04) != 0) == isShiftPressed;
-
-            return winMatch && ctrlMatch && altMatch && shiftMatch;
-        }
-
-        private void ReleaseModifierKeys()
-        {
-            isWinKeyPressed = false;
-            isCtrlPressed = false;
-            isAltPressed = false;
-            isShiftPressed = false;
-            suppressStartMenu = false;
-
-            keybd_event((byte)VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event((byte)VK_RWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event((byte)VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event((byte)VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event((byte)VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-        }
-
-        #endregion
-
-        #region Event Handlers
-
-        private void Window_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (this.Visibility == Visibility.Visible && !animationManager.IsAnimating && !isTransitioning)
-            {
-                if (HandleScatterNavigationKey(e.Key))
-                {
-                    e.Handled = true;
-                    return;
-                }
-            }
-
-            bool isEsc = e.Key == Key.Escape ||
-                         (e.Key == Key.System && e.SystemKey == Key.Escape);
-
-            if (isEsc && !animationManager.IsAnimating && !isTransitioning)
-            {
-                e.Handled = true;
-                CleanupAndClose();
-            }
-        }
-
-        private bool HandleScatterNavigationKey(Key key)
-        {
-            switch (key)
-            {
-                case Key.Tab:
-                    SelectNextWindow((Keyboard.Modifiers & ModifierKeys.Shift) == 0 ? 1 : -1);
-                    return true;
-                case Key.Left:
-                    SelectWindowInDirection(-1, 0);
-                    return true;
-                case Key.Right:
-                    SelectWindowInDirection(1, 0);
-                    return true;
-                case Key.Up:
-                    SelectWindowInDirection(0, -1);
-                    return true;
-                case Key.Down:
-                    SelectWindowInDirection(0, 1);
-                    return true;
-                case Key.Return:
-                    if (selectedWindowHandle != IntPtr.Zero)
-                        OnWindowClicked(selectedWindowHandle);
-                    return true;
-                default:
-                    return false;
-            }
-        }
-
-        protected override void OnClosed(EventArgs e)
-        {
-            try { trayIcon?.Dispose(); } catch { }
-            trayIcon = null;
-            RestoreWorkingSet();
-            hwndSource?.RemoveHook(WndProc);
-            wallpaperCheckTimer?.Stop();
-            if (timerPeriodActive)
-            {
-                timeEndPeriod(1);
-                timerPeriodActive = false;
-            }
-            SetThreadExecutionState(ES_CONTINUOUS);
-            hotCornerManager?.Stop();
-            desktopCaptureManager?.Cleanup();
-
-            if (hookID != IntPtr.Zero)
-            {
-                UnhookWindowsHookEx(hookID);
-                hookID = IntPtr.Zero;
-            }
+            if (state != OverlayState.Hidden || shuttingDown) return;
+            state = OverlayState.Opening;
+            scatterStarted = false;
+            pendingDismiss = false;
 
             try
             {
-                System.Diagnostics.Process.GetCurrentProcess().PriorityClass = normalPriorityClass;
-            }
-            catch { }
+                GetCursorPos(out POINT cursor);
+                monitor = MonitorHelper.GetMonitorFromPoint(cursor.X, cursor.Y);
+                dpiScale = MonitorHelper.GetDpiScaleForMonitor(monitor);
+                if (dpiScale <= 0) dpiScale = 1.0;
 
-            base.OnClosed(e);
-        }
-
-        #endregion
-
-        #region Core Scatter Logic
-
-#if DEBUG
-        private const bool VERBOSE_DEBUG = true;
-#else
-        private const bool VERBOSE_DEBUG = false;
-#endif
-
-        private bool CanActivateScatter()
-        {
-            lock (transitionLock)
-            {
-                // The overlay being visible means a scatter session is already
-                // open: flags alone can't tell, since they reset once the opening
-                // animation finishes. Without this, a hot-corner dwell or hotkey
-                // re-press while open re-ran the whole scatter on top of itself.
-                return !isScatterActive &&
-                       !animationManager.IsAnimating &&
-                       !isTransitioning &&
-                       this.Visibility != Visibility.Visible;
-            }
-        }
-
-        private void ForceWindowToTop(IntPtr hwnd)
-        {
-            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-            // Some foreground apps briefly reclaim Z-order, so assert topmost twice.
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-
-        private async System.Threading.Tasks.Task StartScatterAsync()
-        {
-            if (!CanActivateScatter())
-            {
-                // If window is already visible but not on top, force it
-                if (this.Visibility == Visibility.Visible)
+                var windows = enumerator.EnumerateVisibleWindows(monitor);
+                if (windows.Count == 0)
                 {
-                    var helper = new WindowInteropHelper(this);
-                    IntPtr ourHwnd = helper.Handle;
-                    if (ourHwnd != IntPtr.Zero)
+                    state = OverlayState.Hidden;
+                    ShowToast("No windows to show");
+                    return;
+                }
+
+                previousForeground = GetForegroundWindow();
+                watcher.Start();
+                var layouts = WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
+
+                boost.Enter();
+
+                // Size the overlay (DIPs for WPF, physical for Win32) and show it
+                // off-screen first, so nothing is visible until every thumbnail is
+                // registered and composed.
+                int heightPx = monitor.Height - 1; // a not-quite-fullscreen window keeps Windows' fullscreen heuristics out of the way
+                Width = monitor.Width / dpiScale;
+                Height = heightPx / dpiScale;
+                Left = -32000;
+                Top = -32000;
+                if (!IsVisible) Show();
+                SetWindowPos(hwnd, HWND_TOPMOST, -32000, -32000, monitor.Width, heightPx, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+                if (desktop.Capture(hwnd, monitor))
+                {
+                    wallpaper.Clear();
+                    DimOverlay.Opacity = 0;
+                }
+                else
+                {
+                    wallpaper.Apply(monitor.Width / dpiScale, heightPx / dpiScale, monitor.Width);
+                    DimOverlay.Opacity = settings.BackgroundDim;
+                    // Let WPF render the wallpaper before the window comes on screen.
+                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+                    if (state != OverlayState.Opening) return; // hidden meanwhile (display change, lock)
+                }
+                desktopOpacity = 255;
+
+                // Enumeration is top-first; DWM stacks in registration order.
+                thumbs.Register(Enumerable.Reverse(layouts), dpiScale, settings.ShowWindowTitles);
+                if (thumbs.Thumbs.Count == 0)
+                {
+                    HideOverlay();
+                    ShowToast("No windows to show");
+                    return;
+                }
+
+                DwmFlush();
+
+                SetWindowPos(hwnd, HWND_TOPMOST, monitor.Left, monitor.Top, monitor.Width, heightPx, SWP_SHOWWINDOW);
+                // Moving across monitors with different DPI makes WPF apply Windows'
+                // suggested (scaled) size; re-assert the exact rect.
+                SetWindowPos(hwnd, HWND_TOPMOST, monitor.Left, monitor.Top, monitor.Width, heightPx, SWP_NOACTIVATE);
+                ForceForegroundWindow(hwnd);
+                Activate();
+                Focus();
+                RaiseTaskbars();
+
+                keyboardHook.CaptureOverlayKeys = true;
+
+                // The overlay now covers the screen: let a live wallpaper keep playing.
+                if (settings.KeepWallpaperAnimating)
+                    wallpaperKeeper.Release(thumbs.Thumbs.Select(t => t.WindowHandle));
+
+                SelectClosestTo(cursor.X - monitor.Left, cursor.Y - monitor.Top, useSlots: true);
+
+                byte dimTarget = DimTargetOpacity();
+                var snapshot = thumbs.Snapshot();
+                var pulseTarget = snapshot.Length > 0 ? snapshot[^1] : null;
+                scatterStarted = true;
+                refreshPeriodMs = MonitorHelper.GetRefreshPeriodMs(monitor);
+                animation.Animate(snapshot, t => t.Slot, settings.AnimationSpeed, refreshPeriodMs,
+                    e => SetDesktopOpacity(Lerp(255, dimTarget, e)),
+                    OnScatterComplete, "scatter",
+                    warmUp: toggle => Pulse(toggle, pulseTarget));
+
+                if (pendingDismiss)
+                    Dismiss(null);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Opening overlay", ex);
+                HideOverlay();
+            }
+        }
+
+        private void OnScatterComplete()
+        {
+            if (state != OverlayState.Opening) return;
+            state = OverlayState.Open;
+
+            thumbs.SetInteractive(true);
+
+            // The title/selection layer and app icons are only needed once the
+            // thumbnails have landed. Doing this work during the animation (a
+            // full-screen layered window render plus cross-process icon queries)
+            // competed with DWM for the opening frames.
+            chrome.ShowOver(monitor.Left, monitor.Top, monitor.Width, monitor.Height - 1, dpiScale);
+            RaiseTaskbars();
+            thumbs.LoadIcons();
+            chrome.FadeIn(0.12);
+            decorationsHidden = false;
+
+            EnterIdle();
+
+            // The mouse may have moved during the animation.
+            if (IsMouseOver && Mouse.DirectlyOver is Border { Tag: WindowThumb hovered })
+                OnThumbHovered(hovered);
+
+            // Windows opened or closed during the scatter animation.
+            SyncWindows();
+        }
+
+        /// <summary>
+        /// Keep DWM composing while idle: one tiny invisible change per frame on a
+        /// single surface (the old loop re-sent every thumbnail every frame).
+        /// </summary>
+        private void EnterIdle()
+        {
+            if (state != OverlayState.Open || animation.IsAnimating) return;
+            var first = thumbs.Thumbs.Count > 0 ? thumbs.Thumbs[0] : null; // never touch the live list off-thread
+            animation.StartKeepAlive(toggle => Pulse(toggle, first));
+        }
+
+        /// <summary>
+        /// Brings the overview up to date with windows opened or closed while it is
+        /// open. New windows get a free spot of their own (nearest where they opened)
+        /// and fly into it; nothing else moves. Only when there's no room left is the
+        /// whole overview laid out again.
+        /// </summary>
+        private void SyncWindows()
+        {
+            if (state != OverlayState.Open || shuttingDown) return;
+            try
+            {
+                bool removed = false;
+                foreach (var t in thumbs.Thumbs.ToArray())
+                {
+                    IntPtr h = t.WindowHandle;
+                    if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h)) continue;
+                    RemoveThumb(t);
+                    removed = true;
+                }
+                if (thumbs.Thumbs.Count == 0)
+                {
+                    Dismiss(null);
+                    return;
+                }
+
+                int room = WindowEnumerator.MaxWindows - thumbs.Thumbs.Count;
+                var fresh = room <= 0 ? new List<WindowInfo>() : enumerator.EnumerateVisibleWindows(monitor)
+                    .Where(w => !thumbs.Contains(w.Handle))
+                    .Take(room)
+                    .ToList(); // top of the Z-order first
+                if (fresh.Count == 0)
+                {
+                    if (removed) RestartIdle();
+                    return;
+                }
+
+                // Same scale as the thumbnails already shown.
+                var existing = thumbs.Thumbs.ToList();
+                var scales = existing.Where(t => t.Original.W > 0).Select(t => t.Slot.W / t.Original.W).OrderBy(x => x).ToList();
+                double scale = scales.Count > 0 ? scales[scales.Count / 2] : 0.3;
+
+                // Make room near where each new window opened, nudging the others aside.
+                var rects = existing.Select(t => t.Slot).ToList();
+                bool reflow = false;
+                foreach (var win in fresh)
+                {
+                    var placed = WindowLayoutCalculator.Insert(rects, win, scale, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
+                    if (placed == null) { reflow = true; break; }
+                    rects = placed.ToList(); // existing first, then the new ones in order
+                }
+
+                var newLayouts = new List<WindowLayout>();
+                if (!reflow)
+                {
+                    for (int i = 0; i < fresh.Count; i++)
                     {
-                        ForceWindowToTop(ourHwnd);
-                        this.Activate();
-                        this.Focus();
+                        var r = rects[existing.Count + i];
+                        newLayouts.Add(new WindowLayout { Window = fresh[i], X = r.X, Y = r.Y, Width = r.W, Height = r.H });
+                    }
+                    for (int i = 0; i < existing.Count; i++)
+                    {
+                        var t = existing[i];
+                        var r = rects[i];
+                        bool moved = Math.Abs(r.X - t.Slot.X) > 0.5 || Math.Abs(r.Y - t.Slot.Y) > 0.5 || Math.Abs(r.W - t.Slot.W) > 0.5;
+                        t.Slot = r;
+                        if (!moved) continue;
+                        // Its title, ring and hit target follow once it has moved.
+                        thumbs.HideLabel(t);
+                        t.ClickTarget.IsHitTestVisible = false;
+                        if (ReferenceEquals(t, selected)) thumbs.SetSelected(null);
                     }
                 }
+                else
+                {
+                    // No room even after shrinking: lay everything out again.
+                    var all = fresh.Concat(existing.Select(t => t.Window).Reverse()).ToList();
+                    var layouts = WindowLayoutCalculator.Calculate(all, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
+                    var byWindow = layouts.ToDictionary(l => l.Window);
+                    foreach (var t in existing)
+                        if (byWindow.TryGetValue(t.Window, out var l))
+                            t.Slot = new ThumbRect(l.X, l.Y, l.Width, l.Height);
+                    newLayouts = fresh.Where(byWindow.ContainsKey).Select(w => byWindow[w]).ToList();
+
+                    thumbs.SetInteractive(false);
+                    chrome.HideDecorations();
+                    decorationsHidden = true;
+                }
+
+                // New thumbnails appear in their spot and pop in (DWM stacks by
+                // registration order: add the bottom-most first).
+                var added = new HashSet<WindowThumb>();
+                foreach (var layout in Enumerable.Reverse(newLayouts))
+                {
+                    var slot = new ThumbRect(layout.X, layout.Y, layout.Width, layout.Height);
+                    var t = thumbs.Add(layout, slot.Scaled(0.75), startOpacity: 0);
+                    if (t == null) continue;
+                    thumbs.HideLabel(t);
+                    added.Add(t);
+                }
+                if (added.Count == 0 && !reflow)
+                {
+                    thumbs.SetInteractive(true);
+                    thumbs.SetSelected(selected);
+                    if (removed) RestartIdle();
+                    return;
+                }
+                Log.Info($"Added {added.Count} window(s) opened while the overlay was up{(reflow ? " (re-laid out)" : "")}");
+                if (settings.KeepWallpaperAnimating)
+                    wallpaperKeeper.Release(added.Select(t => t.WindowHandle));
+
+                if (filter.Length > 0) SetFilter(filter);
+
+                // Windows usually activates a newly opened window. Take the focus back
+                // (keys and Alt+F4 belong to the overlay), but remember it as the window
+                // to return to, and select it so Enter goes straight there.
+                IntPtr fg = GetForegroundWindow();
+                var opened = added.FirstOrDefault(t => t.WindowHandle == fg);
+                if (opened != null)
+                {
+                    previousForeground = fg;
+                    selectOnLand = opened; // once it has landed: the ring would wait at the empty spot
+                }
+                if (fg != hwnd)
+                {
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    ForceForegroundWindow(hwnd);
+                    RaiseTaskbars();
+                }
+
+                animation.Animate(thumbs.Snapshot(), t => t.Slot, Math.Max(0.28, settings.AnimationSpeed), refreshPeriodMs,
+                    null, OnSyncAnimationComplete, "add", pop: added.Contains);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Updating windows while open", ex);
+            }
+        }
+
+        private void OnSyncAnimationComplete()
+        {
+            if (state != OverlayState.Open) return;
+            thumbs.SetInteractive(true);
+            thumbs.SetSelected(selected);
+            thumbs.LoadIcons();
+            if (decorationsHidden)
+            {
+                chrome.FadeIn(0.12);
+                if (filter.Length > 0) SetFilter(filter);
+                decorationsHidden = false;
+            }
+            EnterIdle();
+            if (IsMouseOver && Mouse.DirectlyOver is Border { Tag: WindowThumb hovered })
+                OnThumbHovered(hovered);
+            if (selectOnLand != null && selectOnLand.MatchesFilter && thumbs.Thumbs.Contains(selectOnLand))
+                Select(selectOnLand);
+            selectOnLand = null;
+        }
+
+        /// <summary>
+        /// The user switched to a window some other way while the overview is up (a
+        /// taskbar button, Alt+Tab): go there, as if its thumbnail had been clicked,
+        /// instead of leaving it hidden behind the overlay. Newly opened windows are
+        /// handled by <see cref="SyncWindows"/>; the Start menu, taskbar and other shell
+        /// surfaces are ignored.
+        /// </summary>
+        private void OnForegroundChanged(IntPtr h)
+        {
+            if (state != OverlayState.Open || h == hwnd || watcher.WasJustShown(h)) return;
+
+            var thumb = thumbs.Thumbs.FirstOrDefault(t => t.WindowHandle == h);
+            if (thumb != null)
+            {
+                Dismiss(thumb);
+            }
+            else if (WindowEnumerator.IsSwitchable(h))
+            {
+                previousForeground = h;
+                Dismiss(null);
+            }
+        }
+
+        /// <summary>
+        /// Puts the taskbar(s) back above the overlay, which is topmost and would
+        /// otherwise cover them: a docked taskbar stays visible and usable, and an
+        /// auto-hiding one can still slide in from the edge.
+        /// </summary>
+        private static void RaiseTaskbars()
+        {
+            try
+            {
+                IntPtr tray = FindWindow("Shell_TrayWnd", null);
+                if (tray != IntPtr.Zero)
+                    SetWindowPos(tray, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                IntPtr h = IntPtr.Zero;
+                while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Raising taskbar", ex);
+            }
+        }
+
+        /// <summary>The keep-alive pulses one thumbnail; make sure it's still a live one.</summary>
+        private void RestartIdle()
+        {
+            if (animation.IsAnimating) return;
+            animation.StopKeepAlive();
+            EnterIdle();
+        }
+
+        private void RemoveThumb(WindowThumb thumb)
+        {
+            bool wasSelected = ReferenceEquals(selected, thumb);
+            var center = thumb.Slot;
+            thumbs.Remove(thumb);
+            if (wasSelected) selected = null;
+            if (thumbs.Thumbs.Count == 0) return;
+            if (filter.Length > 0) SetFilter(filter);
+            if (wasSelected) SelectClosestTo(center.CenterX, center.CenterY, useSlots: true);
+        }
+
+        /// <summary>
+        /// Animates everything back to the real windows (from wherever the
+        /// thumbnails currently are, so it can interrupt the opening animation),
+        /// then activates <paramref name="target"/> or the previously active window.
+        /// </summary>
+        private void Dismiss(WindowThumb? target)
+        {
+            if (state == OverlayState.Hidden || state == OverlayState.Closing) return;
+            if (state == OverlayState.Opening && !scatterStarted)
+            {
+                pendingDismiss = true;
                 return;
             }
 
-            lock (transitionLock)
-            {
-                isScatterActive = true;
-            }
+            state = OverlayState.Closing;
+            animation.Stop();
+            chrome.HideDecorations();
+            thumbs.SetInteractive(false);
 
+            if (target != null)
+            {
+                thumbs.BringToFront(target);
+                // Never return a window dimmed by the filter.
+                target.Opacity = 255;
+            }
+            foreach (var t in thumbs.Thumbs) t.Opacity = 255;
+
+            byte from = desktopOpacity;
+            animation.Animate(thumbs.Snapshot(), t => t.Original, settings.AnimationSpeed, refreshPeriodMs,
+                e => SetDesktopOpacity(Lerp(from, 255, e)),
+                () => FinishDismiss(target), "return");
+        }
+
+        private void FinishDismiss(WindowThumb? target)
+        {
             try
             {
-                var helper = new WindowInteropHelper(this);
-                IntPtr ourHwnd = helper.EnsureHandle();
-
-                if (ourHwnd == IntPtr.Zero) return;
-
-                var targetMonitorBounds = MonitorHelper.GetMonitorFromCursor();
-
-                POINT pt;
-                Win32Interop.GetCursorPos(out pt);
-
-                // Enumerate BEFORE any process-wide side effects: with no windows
-                // there is nothing to scatter, so give feedback and bail out
-                // without touching priority/timer/execution state (#14).
-                var windowsOnTargetMonitor = windowEnumerator.EnumerateVisibleWindows(targetMonitorBounds);
-
-                if (windowsOnTargetMonitor.Count == 0)
+                if (target != null && IsWindow(target.WindowHandle))
                 {
-                    ShowNoWindowsToast(targetMonitorBounds);
-                    return;
+                    if (IsIconic(target.WindowHandle))
+                        ShowWindow(target.WindowHandle, SW_RESTORE);
+                    // Do this while the overlay still owns the foreground, otherwise
+                    // Windows' foreground lock can refuse it.
+                    ForceForegroundWindow(target.WindowHandle);
                 }
-
-                try
+                else if (previousForeground != IntPtr.Zero && IsWindow(previousForeground))
                 {
-                    System.Diagnostics.Process.GetCurrentProcess().PriorityClass =
-                        System.Diagnostics.ProcessPriorityClass.AboveNormal;
+                    ForceForegroundWindow(previousForeground);
                 }
-                catch { }
-
-                if (!timerPeriodActive)
-                {
-                    timeBeginPeriod(1);
-                    timerPeriodActive = true;
-                }
-                SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-
-                bool wasIdle = (DateTime.Now - lastActivationTime).TotalSeconds > IDLE_THRESHOLD_SECONDS;
-                lastActivationTime = DateTime.Now;
-
-                // Win32/DWM work in physical pixels, WPF in DIPs: size the overlay
-                // in DIPs so it lands exactly on the target monitor at any scale,
-                // and remember the scale for click-target conversion (#10).
-                currentDpiScale = MonitorHelper.GetDpiScaleForMonitor(targetMonitorBounds);
-                if (currentDpiScale <= 0) currentDpiScale = 1.0;
-
-                this.WindowState = WindowState.Normal;
-                this.Width = targetMonitorBounds.Width / currentDpiScale;
-                this.Height = targetMonitorBounds.Height / currentDpiScale - 1;
-                this.Left = targetMonitorBounds.Left / currentDpiScale;
-                this.Top = targetMonitorBounds.Top / currentDpiScale;
-
-                desktopCaptureManager.SetMonitorBounds(
-                    targetMonitorBounds.Left,
-                    targetMonitorBounds.Top,
-                    targetMonitorBounds.Width,
-                    targetMonitorBounds.Height
-                );
-
-                if (wasIdle) Cleanup();
-                else animationManager.StopAllAnimations();
-
-                var currentHandles = windowsOnTargetMonitor.Select(w => w.Handle).ToList();
-                bool windowStateChanged = HasWindowStateChanged(currentHandles);
-
-                List<WindowLayout> layouts;
-                if (!windowStateChanged && cachedLayouts != null)
-                    layouts = ReuseCachedLayouts(windowsOnTargetMonitor);
-                else
-                {
-                    layouts = CalculateNewLayouts(windowsOnTargetMonitor, targetMonitorBounds.Width, targetMonitorBounds.Height);
-                    cachedLayouts = new List<WindowLayout>(layouts);
-                    lastWindowHandles = currentHandles;
-                }
-
-                // Create thumbnails while off-screen to avoid visible setup flicker.
-                SetWindowPos(ourHwnd, HWND_TOPMOST, -30000, 0,
-                    (int)targetMonitorBounds.Width, (int)targetMonitorBounds.Height,
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE);
-
-                this.Visibility = Visibility.Visible;
-
-                await System.Threading.Tasks.Task.Delay(10);
-
-                if (useDesktopCapture)
-                {
-                    bool desktopCaptured = await desktopCaptureManager.CaptureDesktopAsync();
-                    if (!desktopCaptured)
-                    {
-                        useDesktopCapture = false;
-                        wallpaperManager.SetWallpaperBackground();
-                    }
-                }
-                else
-                {
-                    wallpaperManager.SetWallpaperBackground();
-                }
-
-                thumbnailManager.RegisterThumbnails(layouts, animationManager, currentDpiScale);
-                SelectClosestWindowToPoint(pt.X - targetMonitorBounds.Left, pt.Y - targetMonitorBounds.Top);
-
-                await System.Threading.Tasks.Task.Delay(16);
-
-                SetWindowPos(ourHwnd, HWND_TOPMOST,
-                    targetMonitorBounds.Left, targetMonitorBounds.Top,
-                    (int)targetMonitorBounds.Width, (int)targetMonitorBounds.Height,
-                    SWP_SHOWWINDOW);
-
-                ForceWindowToTop(ourHwnd);
-
-                this.InvalidateVisual();
-                this.Activate();
-                this.Focus();
-
-                await System.Threading.Tasks.Task.Delay(10);
-                ForceWindowToTop(ourHwnd);
-
-                windowSwitcher = new WindowSwitcher(thumbnailManager, animationManager, windowThumbs, layouts, OnSwitchComplete);
-                // Pin pages before the scatter animation allocates/renders: the spike
-                // in the memory graph is mostly DWM thumbnail surfaces mapping in.
-                ApplyWorkingSetFloor();
-                animationManager.StartScatterAnimation();
             }
-            finally
+            catch (Exception ex)
             {
-                lock (transitionLock) { isScatterActive = false; }
+                Log.Error("Activating window", ex);
             }
+            HideOverlay();
         }
 
-        private bool HasWindowStateChanged(List<IntPtr> currentHandles)
+        /// <summary>Hides immediately and releases every resource held while open.</summary>
+        private void HideOverlay()
         {
-            return lastWindowHandles == null ||
-                   lastWindowHandles.Count != currentHandles.Count ||
-                   !lastWindowHandles.SequenceEqual(currentHandles);
+            keyboardHook.CaptureOverlayKeys = false;
+            watcher.Stop();
+            animation.Stop();
+
+            Hide();
+            chrome.HideChrome();
+
+            thumbs?.Clear();
+            wallpaperKeeper.Restore();
+            desktop.Cleanup();
+            wallpaper.Clear();
+
+            selected = null;
+            selectOnLand = null;
+            decorationsHidden = false;
+            filter = string.Empty;
+            previousForeground = IntPtr.Zero;
+            boost.Exit();
+            state = OverlayState.Hidden;
         }
 
-        private List<WindowLayout> ReuseCachedLayouts(List<WindowInfo> windows)
+        /// <summary>
+        /// One invisible change (opacity off by one on alternate frames) that forces
+        /// DWM to compose a frame. Thread-safe; used by the pre-roll and keep-alive.
+        /// </summary>
+        private void Pulse(bool toggle, WindowThumb? fallback)
         {
-            var layouts = new List<WindowLayout>(cachedLayouts!);
-            var windowsByHandle = windows.ToDictionary(w => w.Handle);
-
-            foreach (var layout in layouts)
+            if (desktop.IsActive)
             {
-                if (windowsByHandle.ContainsKey(layout.Window.Handle))
-                {
-                    layout.Window = windowsByHandle[layout.Window.Handle];
-                }
+                byte o = desktopOpacity;
+                desktop.SetOpacity(toggle && o > 0 ? (byte)(o - 1) : o);
             }
-
-            return layouts;
-        }
-
-        private List<WindowLayout> CalculateNewLayouts(List<WindowInfo> windows, double screenW, double screenH)
-        {
-            var calculator = new WindowLayoutCalculator(rng);
-            return calculator.CalculateLayouts(windows, screenW, screenH);
-        }
-
-        #endregion
-
-        #region Window Click Handling
-
-        private void OnWindowClicked(IntPtr windowHandle)
-        {
-            if (VERBOSE_DEBUG)
+            else if (fallback != null)
             {
-                var sb = new System.Text.StringBuilder();
-                sb.AppendLine("=== CLICK DEBUG ===");
-                sb.AppendLine($"Timestamp: {DateTime.Now:HH:mm:ss.fff}");
-                sb.AppendLine($"Window: {windowHandle}");
-                sb.AppendLine($"isScatterActive: {isScatterActive}");
-                sb.AppendLine($"isAnimating: {animationManager.IsAnimating}");
-                sb.AppendLine($"isTransitioning: {isTransitioning}");
-
-                var thumb = windowThumbs.FirstOrDefault(t => t.WindowHandle == windowHandle);
-                if (thumb != null)
-                {
-                    sb.AppendLine($"Border size: {thumb.ClickBorder.Width}x{thumb.ClickBorder.Height}");
-                    sb.AppendLine($"Border pos: {Canvas.GetLeft(thumb.ClickBorder)},{Canvas.GetTop(thumb.ClickBorder)}");
-                    sb.AppendLine($"Thumb size: {thumb.CurrentWidth}x{thumb.CurrentHeight}");
-                    sb.AppendLine($"Thumb pos: {thumb.CurrentX},{thumb.CurrentY}");
-                    sb.AppendLine($"IsHitTestVisible: {thumb.ClickBorder.IsHitTestVisible}");
-
-                    double sizeDiff = Math.Abs(thumb.ClickBorder.Width - thumb.CurrentWidth) +
-                                     Math.Abs(thumb.ClickBorder.Height - thumb.CurrentHeight);
-                    double posDiff = Math.Abs(Canvas.GetLeft(thumb.ClickBorder) - thumb.CurrentX) +
-                                    Math.Abs(Canvas.GetTop(thumb.ClickBorder) - thumb.CurrentY);
-
-                    sb.AppendLine($"Size diff: {sizeDiff:F2}px");
-                    sb.AppendLine($"Pos diff: {posDiff:F2}px");
-
-                    if (sizeDiff > 1.0 || posDiff > 1.0)
-                    {
-                        sb.AppendLine("⚠️ WARNING: MISMATCH DETECTED!");
-                    }
-                }
-                else
-                {
-                    sb.AppendLine("❌ ERROR: Thumb not found!");
-                }
-
-                System.Diagnostics.Debug.WriteLine(sb.ToString());
-            }
-
-            lock (transitionLock)
-            {
-                if (isScatterActive || animationManager.IsAnimating || isTransitioning)
-                    return;
-
-                isTransitioning = true;
-            }
-
-            try
-            {
-                windowSwitcher!.SwitchToWindow(windowHandle, Dispatcher);
-            }
-            catch
-            {
-                lock (transitionLock)
-                {
-                    isTransitioning = false;
-                }
+                byte o = fallback.Opacity;
+                ThumbnailManager.PushToDwm(fallback, toggle && o > 0 ? (byte)(o - 1) : o);
             }
         }
 
-        private void OnWindowHovered(IntPtr windowHandle)
+        private byte DimTargetOpacity() => (byte)Math.Round(255 * (1 - settings.BackgroundDim));
+
+        private void SetDesktopOpacity(byte value)
         {
-            if (this.Visibility == Visibility.Visible && !animationManager.IsAnimating && !isTransitioning)
-                SelectWindow(windowHandle);
+            desktopOpacity = value;
+            desktop.SetOpacity(value);
         }
 
-        private void SelectClosestWindowToPoint(double x, double y)
+        private static byte Lerp(byte a, byte b, double t) => (byte)Math.Round(a + (b - a) * t);
+
+        private void OnDisplayOrSessionChanged(object? sender, EventArgs e)
         {
-            var closest = windowThumbs
-                .OrderBy(t => DistanceSquared(GetCenterX(t) - x, GetCenterY(t) - y))
-                .FirstOrDefault();
-
-            SelectWindow(closest?.WindowHandle ?? IntPtr.Zero);
-        }
-
-        private void SelectNextWindow(int direction)
-        {
-            if (windowThumbs.Count == 0) return;
-
-            int currentIndex = windowThumbs.FindIndex(t => t.WindowHandle == selectedWindowHandle);
-            if (currentIndex < 0) currentIndex = direction > 0 ? -1 : 0;
-
-            int nextIndex = (currentIndex + direction + windowThumbs.Count) % windowThumbs.Count;
-            SelectWindow(windowThumbs[nextIndex].WindowHandle);
-        }
-
-        private void SelectWindowInDirection(int dx, int dy)
-        {
-            if (windowThumbs.Count == 0) return;
-
-            var current = windowThumbs.FirstOrDefault(t => t.WindowHandle == selectedWindowHandle) ?? windowThumbs[0];
-            double currentX = GetCenterX(current);
-            double currentY = GetCenterY(current);
-
-            var candidate = windowThumbs
-                .Where(t => t.WindowHandle != current.WindowHandle)
-                .Select(t => new
-                {
-                    Thumb = t,
-                    OffsetX = GetCenterX(t) - currentX,
-                    OffsetY = GetCenterY(t) - currentY
-                })
-                .Where(c => (dx == 0 || Math.Sign(c.OffsetX) == dx) && (dy == 0 || Math.Sign(c.OffsetY) == dy))
-                .OrderByDescending(c => dx != 0 ? Math.Abs(c.OffsetX) / Math.Max(1, Math.Abs(c.OffsetY)) : Math.Abs(c.OffsetY) / Math.Max(1, Math.Abs(c.OffsetX)))
-                .ThenBy(c => DistanceSquared(c.OffsetX, c.OffsetY))
-                .FirstOrDefault();
-
-            if (candidate != null)
-                SelectWindow(candidate.Thumb.WindowHandle);
-            else
-                SelectNextWindow(dx + dy > 0 ? 1 : -1);
-        }
-
-        private void SelectWindow(IntPtr windowHandle)
-        {
-            selectedWindowHandle = windowHandle;
-            thumbnailManager?.SetSelectedWindow(windowHandle);
-        }
-
-        private static double GetCenterX(WindowThumb thumb) => thumb.TargetX + thumb.TargetWidth / 2.0;
-        private static double GetCenterY(WindowThumb thumb) => thumb.TargetY + thumb.TargetHeight / 2.0;
-        private static double DistanceSquared(double dx, double dy) => dx * dx + dy * dy;
-
-        private void OnSwitchComplete()
-        {
-            this.Visibility = Visibility.Hidden;
-
+            // Monitor layout/DPI changed, session locked or system suspending:
+            // the overlay's geometry is stale, so just get out of the way.
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                try
-                {
-                    FullCleanup();
-                }
-                finally
-                {
-                    lock (transitionLock)
-                    {
-                        isTransitioning = false;
-                        isScatterActive = false;
-                    }
-                }
-            }), DispatcherPriority.Background);
+                if (state != OverlayState.Hidden) HideOverlay();
+            }));
+        }
+
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            // Alt+F4 on the overlay used to close it for good (and with it the app).
+            if (!shuttingDown)
+            {
+                e.Cancel = true;
+                Dismiss(null);
+                return;
+            }
+            base.OnClosing(e);
+        }
+
+        /// <summary>Called by the App on exit.</summary>
+        public void Shutdown()
+        {
+            if (shuttingDown) return;
+            shuttingDown = true;
+
+            SystemEvents.DisplaySettingsChanged -= OnDisplayOrSessionChanged;
+            SystemEvents.SessionSwitch -= OnDisplayOrSessionChanged;
+            SystemEvents.PowerModeChanged -= OnDisplayOrSessionChanged;
+
+            if (state != OverlayState.Hidden) HideOverlay();
+            wallpaperKeeper.Restore();
+            wallpaperKeeper.Flush(1500);
+            settingsWatcher?.Dispose();
+            hotCorners.Stop();
+            keyboardHook.Dispose();
+            tray.Dispose();
+            boost.Exit();
+            chrome.Close();
+            Close();
         }
 
         #endregion
 
-        #region Tray Icon & Empty-State Toast
+        #region Input
 
-        /// <summary>
-        /// Keeps the app recallable while hidden: tray icon re-triggers scatter on
-        /// double-click and exposes Run-on-startup + Exit (#12, #15).
-        /// </summary>
-        private void SetupTrayIcon()
+        private void HandleOverlayKey(int vk, bool shift)
         {
-            try
+            if (state != OverlayState.Open && state != OverlayState.Opening) return;
+
+            switch (vk)
             {
-                trayIcon = new System.Windows.Forms.NotifyIcon
-                {
-                    Text = "WindowScatter (Win+W)",
-                    Icon = System.Drawing.SystemIcons.Application,
-                    Visible = true
-                };
-
-                var menu = new System.Windows.Forms.ContextMenuStrip();
-
-                var triggerItem = new System.Windows.Forms.ToolStripMenuItem(
-                    "Scatter windows",
-                    null,
-                    async (s, e) =>
-                    {
-                        await Dispatcher.InvokeAsync(async () =>
-                        {
-                            if (CanActivateScatter())
-                                await StartScatterAsync();
-                        });
-                    });
-
-                var startupItem = new System.Windows.Forms.ToolStripMenuItem("Run on startup")
-                {
-                    Checked = settings.RunOnStartup,
-                    CheckOnClick = true
-                };
-                startupItem.CheckedChanged += (s, e) =>
-                {
-                    settings.RunOnStartup = startupItem.Checked;
-                    settings.Save();
-                    settings.ApplyRunOnStartup();
-                };
-
-                var exitItem = new System.Windows.Forms.ToolStripMenuItem(
-                    "Exit", null, (s, e) => { Close(); });
-
-                menu.Items.Add(triggerItem);
-                menu.Items.Add(startupItem);
-                menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-                menu.Items.Add(exitItem);
-                trayIcon.ContextMenuStrip = menu;
-
-                trayIcon.DoubleClick += async (s, e) =>
-                {
-                    await Dispatcher.InvokeAsync(async () =>
-                    {
-                        if (CanActivateScatter())
-                            await StartScatterAsync();
-                    });
-                };
+                case VK_ESCAPE:
+                    if (filter.Length > 0) SetFilter(string.Empty);
+                    else Dismiss(null);
+                    return;
+                case VK_RETURN:
+                    if (selected != null && selected.MatchesFilter) Dismiss(selected);
+                    else if (filter.Length == 0) Dismiss(null);
+                    return;
+                case VK_TAB: SelectNext(shift ? -1 : 1); return;
+                case VK_LEFT: SelectInDirection(-1, 0); return;
+                case VK_RIGHT: SelectInDirection(1, 0); return;
+                case VK_UP: SelectInDirection(0, -1); return;
+                case VK_DOWN: SelectInDirection(0, 1); return;
+                case VK_HOME: Select(Candidates().FirstOrDefault()); return;
+                case VK_END: Select(Candidates().LastOrDefault()); return;
+                case VK_DELETE: if (selected != null) CloseWindow(selected); return;
+                case VK_BACK:
+                    if (filter.Length > 0) SetFilter(filter.Substring(0, filter.Length - 1));
+                    return;
             }
-            catch
+
+            char? c = KeyboardHook.ToFilterChar(vk);
+            if (c != null && !(c == ' ' && filter.Length == 0))
+                SetFilter(filter + c);
+        }
+
+        /// <summary>Only used if the global hook could not be installed.</summary>
+        private void MainWindow_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (keyboardHook.IsInstalled) return;
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            int vk = KeyInterop.VirtualKeyFromKey(key);
+            HandleOverlayKey(vk, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+            e.Handled = true;
+        }
+
+        private void OnThumbClicked(WindowThumb thumb, MouseButton button)
+        {
+            if (state != OverlayState.Open) return;
+            if (button == MouseButton.Left) Dismiss(thumb);
+            else if (button == MouseButton.Middle) CloseWindow(thumb);
+        }
+
+        private void OnThumbHovered(WindowThumb thumb)
+        {
+            if (state == OverlayState.Open && thumb.MatchesFilter) Select(thumb);
+        }
+
+        private void ScatterCanvas_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            // Clicking the empty background dismisses, like Mission Control.
+            if (ReferenceEquals(e.OriginalSource, ScatterCanvas) && state == OverlayState.Open)
             {
-                trayIcon = null;
+                e.Handled = true;
+                Dismiss(null);
             }
         }
 
         /// <summary>
-        /// Brief, non-interactive feedback when scatter is invoked with no
-        /// scatterable windows, instead of an empty/confusing overlay (#14).
+        /// Middle-click / Delete: asks the window to close. If it's still there
+        /// shortly after (an unsaved-changes prompt), switch to it so the prompt
+        /// isn't stuck behind the overlay; otherwise drop its thumbnail.
         /// </summary>
-        private void ShowNoWindowsToast(MonitorHelper.MonitorBounds monitor)
+        private async void CloseWindow(WindowThumb thumb)
+        {
+            if (state != OverlayState.Open) return;
+            IntPtr h = thumb.WindowHandle;
+            PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+
+            for (int i = 0; i < 8; i++)
+            {
+                await Task.Delay(60);
+                if (state != OverlayState.Open || !thumbs.Thumbs.Contains(thumb)) return;
+                if (!IsWindow(h) || !IsWindowVisible(h) || IsCloaked(h)) break;
+            }
+            if (state != OverlayState.Open || !thumbs.Thumbs.Contains(thumb)) return;
+
+            if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h))
+            {
+                Dismiss(thumb);
+                return;
+            }
+
+            RemoveThumb(thumb);
+            if (thumbs.Thumbs.Count == 0)
+                Dismiss(null);
+            else
+                RestartIdle();
+        }
+
+        #endregion
+
+        #region Selection & filter
+
+        private IEnumerable<WindowThumb> Candidates() => thumbs.Thumbs.Where(t => t.MatchesFilter);
+
+        private void Select(WindowThumb? thumb)
+        {
+            selected = thumb;
+            thumbs.SetSelected(thumb);
+        }
+
+        private void SetFilter(string text)
+        {
+            filter = text;
+            int matches = thumbs.ApplyFilter(filter);
+            chrome.SetFilter(filter, matches, thumbs.Thumbs.Count);
+            if (selected == null || !selected.MatchesFilter)
+                Select(Candidates().OrderBy(t => t.Slot.Y).ThenBy(t => t.Slot.X).FirstOrDefault());
+        }
+
+        private void SelectClosestTo(double x, double y, bool useSlots)
+        {
+            Select(Candidates()
+                .OrderBy(t =>
+                {
+                    var r = useSlots ? t.Slot : t.Current;
+                    double dx = r.CenterX - x, dy = r.CenterY - y;
+                    return dx * dx + dy * dy;
+                })
+                .FirstOrDefault());
+        }
+
+        /// <summary>Tab order: reading order (top-to-bottom, left-to-right) of the slots.</summary>
+        private void SelectNext(int direction)
+        {
+            var list = Candidates()
+                .OrderBy(t => Math.Round(t.Slot.CenterY / Math.Max(1, monitor.Height / 6.0)))
+                .ThenBy(t => t.Slot.X)
+                .ToList();
+            if (list.Count == 0) return;
+            int i = selected != null ? list.IndexOf(selected) : -1;
+            i = i < 0 ? (direction > 0 ? 0 : list.Count - 1) : (i + direction + list.Count) % list.Count;
+            Select(list[i]);
+        }
+
+        /// <summary>
+        /// Picks the nearest thumbnail in a direction, preferring ones that are
+        /// well aligned with that direction (within a 45° cone first).
+        /// </summary>
+        private void SelectInDirection(int dx, int dy)
+        {
+            var list = Candidates().ToList();
+            if (list.Count == 0) return;
+            if (selected == null || !list.Contains(selected))
+            {
+                Select(list[0]);
+                return;
+            }
+
+            double cx = selected.Slot.CenterX, cy = selected.Slot.CenterY;
+            WindowThumb? best = null;
+            double bestScore = double.MaxValue;
+            foreach (var t in list)
+            {
+                if (ReferenceEquals(t, selected)) continue;
+                double ox = t.Slot.CenterX - cx, oy = t.Slot.CenterY - cy;
+                double along = ox * dx + oy * dy;    // distance in the wanted direction
+                double across = Math.Abs(ox * dy) + Math.Abs(oy * dx);
+                if (along <= 0) continue;
+                // Off-axis candidates cost more; outside the 45° cone even more.
+                double score = along + across * (across > along ? 4 : 1.5);
+                if (score < bestScore) { bestScore = score; best = t; }
+            }
+            if (best != null) Select(best);
+        }
+
+        #endregion
+
+        private void ShowToast(string message)
         {
             try
             {
-                double scale = MonitorHelper.GetDpiScaleForMonitor(monitor);
-                if (scale <= 0) scale = 1.0;
-
-                const double toastW = 280;
-                const double toastH = 64;
-
-                var label = new TextBlock
-                {
-                    Text = "No windows to show",
-                    Foreground = System.Windows.Media.Brushes.White,
-                    FontSize = 14,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
+                var m = MonitorHelper.GetMonitorFromCursor();
+                double scale = MonitorHelper.GetDpiScaleForMonitor(m);
+                const double w = 280, h = 64;
 
                 var toast = new Window
                 {
@@ -848,179 +914,49 @@ namespace WindowScatter
                     Topmost = true,
                     ShowActivated = false,
                     AllowsTransparency = true,
-                    Background = System.Windows.Media.Brushes.Transparent,
-                    Width = toastW,
-                    Height = toastH,
+                    Opacity = 0,
+                    Background = Brushes.Transparent,
+                    Width = w,
+                    Height = h,
+                    Left = (m.Left + m.Width / 2.0) / scale - w / 2,
+                    Top = (m.Top + m.Height / 2.0) / scale - h / 2,
                     Content = new Border
                     {
-                        Background = new System.Windows.Media.SolidColorBrush(
-                            System.Windows.Media.Color.FromArgb(230, 30, 30, 30)),
+                        Background = new SolidColorBrush(Color.FromArgb(230, 30, 30, 30)),
                         CornerRadius = new CornerRadius(10),
-                        Child = label
+                        Child = new TextBlock
+                        {
+                            Text = message,
+                            Foreground = Brushes.White,
+                            FontSize = 14,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
                     }
                 };
-
-                toast.Left = (monitor.Left + monitor.Width / 2.0) / scale - toastW / 2.0;
-                toast.Top = (monitor.Top + monitor.Height / 2.0) / scale - toastH / 2.0;
                 toast.Show();
+                toast.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(160))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                });
 
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
-                timer.Tick += (s, e) =>
+                timer.Tick += (_, _) =>
                 {
                     timer.Stop();
-                    try { toast.Close(); } catch { }
+                    var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
+                    {
+                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+                    };
+                    fadeOut.Completed += (_, _) => toast.Close();
+                    toast.BeginAnimation(OpacityProperty, fadeOut);
                 };
                 timer.Start();
             }
-            catch { }
-        }
-
-        #endregion
-
-        #region Cleanup
-
-        private void Cleanup()
-        {
-            animationManager?.StopAllAnimations();
-            thumbnailManager?.CleanupAllThumbnails();
-            selectedWindowHandle = IntPtr.Zero;
-        }
-
-        #region Working Set Floor
-
-        // Between the scatter and return animations the overlay sits fully idle:
-        // no CPU, no page faults. Windows' working-set manager therefore ages our
-        // pages out and trims us (the "cliff" in the memory graph), and the first
-        // input afterwards faults thousands of pages back at once — a stall right
-        // at the start of the return animation, worse with more windows (more DWM
-        // thumbnail surfaces mapped). Pin a floor under the working set while the
-        // overlay is open and release it once hidden.
-        private void ApplyWorkingSetFloor()
-        {
-            try
+            catch (Exception ex)
             {
-                var proc = System.Diagnostics.Process.GetCurrentProcess();
-                if (!wsFloorApplied)
-                {
-                    GetProcessWorkingSetSize(proc.Handle, out origWsMin, out origWsMax);
-                    wsFloorApplied = true;
-                }
-                proc.Refresh();
-                RaiseFloor(proc);
+                Log.Error("Toast", ex);
             }
-            catch { }
         }
-
-        // Runs on the 1s keepalive once the scatter animation has settled, so the
-        // floor tracks the true DWM thumbnail working-set peak.
-        private void RaiseWorkingSetFloorIfNeeded()
-        {
-            if (!wsFloorApplied || animationManager == null || animationManager.IsAnimating)
-                return;
-            try
-            {
-                var proc = System.Diagnostics.Process.GetCurrentProcess();
-                proc.Refresh();
-                RaiseFloor(proc);
-            }
-            catch { }
-        }
-
-        private void RaiseFloor(System.Diagnostics.Process proc)
-        {
-            const ulong MARGIN = 128UL * 1024 * 1024;
-            const ulong HYST = 32UL * 1024 * 1024;
-            const ulong CAP = 1024UL * 1024 * 1024;
-
-            ulong desired = (ulong)proc.WorkingSet64 + MARGIN;
-            if (desired > CAP) desired = CAP;
-            if (desired <= wsFloorMinBytes + HYST) return;
-
-            ulong max = origWsMax.ToUInt64();
-            if (max < desired + MARGIN) max = desired + MARGIN;
-
-            if (SetProcessWorkingSetSizeEx(proc.Handle, (UIntPtr)desired, (UIntPtr)max, QUOTA_LIMITS_HARDWS_MIN_ENABLE))
-                wsFloorMinBytes = desired;
-        }
-
-        private void RestoreWorkingSet()
-        {
-            if (!wsFloorApplied) return;
-            wsFloorApplied = false;
-            wsFloorMinBytes = 0;
-            try
-            {
-                var proc = System.Diagnostics.Process.GetCurrentProcess();
-                SetProcessWorkingSetSizeEx(proc.Handle, origWsMin, origWsMax, 0);
-            }
-            catch { }
-        }
-
-        #endregion
-
-        private void FullCleanup()
-        {
-            RestoreWorkingSet();
-            if (timerPeriodActive)
-            {
-                timeEndPeriod(1);
-                timerPeriodActive = false;
-            }
-            SetThreadExecutionState(ES_CONTINUOUS);
-            animationManager?.StopAllAnimations();
-            thumbnailManager?.CleanupAllThumbnails();
-
-            cachedLayouts = null;
-            lastWindowHandles = null;
-            selectedWindowHandle = IntPtr.Zero;
-
-            desktopCaptureManager?.Cleanup();
-
-            // Overlay is hidden by now, so reclaim scatter-time garbage off the
-            // critical path with a non-blocking background collect.
-            try { GC.Collect(2, GCCollectionMode.Optimized, blocking: false); } catch { }
-
-            try
-            {
-                System.Diagnostics.Process.GetCurrentProcess().PriorityClass = normalPriorityClass;
-            }
-            catch { }
-        }
-
-        private void CleanupAndClose()
-        {
-            lock (transitionLock)
-            {
-                if (animationManager.IsAnimating || isTransitioning)
-                    return;
-
-                isTransitioning = true;
-            }
-
-            animationManager.StartReturnAnimation(async () =>
-            {
-                this.Visibility = Visibility.Hidden;
-
-                await System.Threading.Tasks.Task.Delay(50);
-
-                _ = Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    try
-                    {
-                        FullCleanup();
-                    }
-                    finally
-                    {
-                        lock (transitionLock)
-                        {
-                            isTransitioning = false;
-                            isScatterActive = false;
-                        }
-                    }
-                }), DispatcherPriority.Background);
-            });
-        }
-
-        #endregion
     }
 }

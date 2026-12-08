@@ -10,16 +10,22 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 
 ## Features
 
-- **Live DWM thumbnails**: windows are rendered in real-time using the Desktop Window Manager API, not static screenshots
-- **Scatter animation**: windows animate from their original positions to the overview and back
-- **Smart layout**: windows are arranged to avoid overlap while preserving spatial context (each thumbnail appears near where its real window actually is)
-- **Keyboard navigation**: arrow keys, Tab, and Enter to navigate and select without touching the mouse (still needs some work)
-- **Hot corners**: move your cursor to a screen corner to trigger the overview automatically
-- **Configurable hotkey**: default is `Win+W`, changeable in `settings.json`
-- **Desktop capture background**: blurred live desktop snapshot as the overlay background, falls back to wallpaper if unavailable
-- **Multi-monitor aware**: scatter view opens on whichever monitor your cursor is on
-- **Tray icon**: the app stays recallable while hidden (double-click to scatter); menu has Run-on-startup toggle and Exit
-- **Run on startup**: optional `RunOnStartup` setting (HKCU Run key), applied on launch
+- **Live DWM thumbnails**: windows are rendered in real time by the Desktop Window Manager, not static screenshots
+- **Seamless scatter animation**: thumbnails start exactly on top of the real windows, fan out while the desktop dims, and land back on them when you leave; the animation can be interrupted and reversed at any point
+- **Organic layout that fills the screen**: thumbnails keep each window's shape and roughly where it is on screen, in a loose staggered arrangement rather than a grid. Sizes are evened out (a maximized window isn't shown much bigger than a small one), and everything grows together until the thumbnails nearly touch, so a few windows get big thumbnails
+- **Live updates while open**: a window that opens while the overview is up pops in near where it opened, with the thumbnails around it nudged aside to make room (everything is re-laid out only when there's no room left); windows that close disappear from the overview
+- **Taskbar stays usable**: the taskbar sits above the overview (an auto-hiding one still slides in); switching to a window from the taskbar or with Alt+Tab closes the overview and goes there
+- **Live wallpapers keep playing**: Wallpaper Engine and Lively pause while a window is maximized; the overview keeps them animating behind the thumbnails
+- **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
+- **Type to filter**: start typing to narrow down by window title or process name
+- **Keyboard navigation**: arrows, Tab, Home/End and Enter
+- **Close windows from the overview**: middle-click a thumbnail (or press Delete). If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
+- **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner
+- **Configurable hotkey** (default `Win+W`); press it again to close the overview
+- **Live settings**: edits to `settings.json` apply immediately, no restart
+- **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
+- **Tray icon**: click to open the overview; menu for hot corner, titles, run-on-startup, settings file and log
+- **Command line**: `--toggle` and `--quit`, for mouse buttons, Stream Deck, AutoHotkey, etc.
 
 ---
 
@@ -47,17 +53,27 @@ Or just download the zip folder on releases and run WindowScatter.exe.
 
 ### Run
 
-The app runs silently in the background with no visible window. Once running:
+The app runs in the background with a tray icon. Once running:
 
-1. Press **Win+W** (default) to trigger the scatter view
-2. Click a thumbnail to switch to that window
-3. Press **Escape** to dismiss without switching
+1. Press **Win+W** (default), click the tray icon, or park the mouse in the top-left corner
+2. Click a thumbnail (or use the keyboard) to switch to that window
+3. Press **Escape**, the hotkey again, or click the empty background to dismiss
+
+Only one copy runs at a time; launching the exe again opens the overview in the running copy.
+
+### Command line
+
+| Argument | Effect |
+|---|---|
+| *(none)* | Start, or open/close the overview if already running |
+| `--toggle` | Open/close the overview |
+| `--quit` | Exit the running instance |
 
 ---
 
 ## Configuration
 
-Settings are stored in `settings.json` next to the executable. The file is created automatically on first run with defaults.
+Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\WindowScatter` if that folder isn't writable). The file is created on first run, and changes are picked up immediately. If the file contains an error, the previous settings stay in effect and the file is left as is.
 
 ```json
 {
@@ -65,18 +81,29 @@ Settings are stored in `settings.json` next to the executable. The file is creat
   "EnableHotCorners": true,
   "HotCornerPosition": "TopLeft",
   "HotCornerDelay": 500,
-  "AnimationSpeed": 0.25
+  "DisableHotCornerInFullscreen": true,
+  "AnimationSpeed": 0.25,
+  "BackgroundDim": 0.35,
+  "ShowWindowTitles": true,
+  "KeepWallpaperAnimating": true,
+  "RunOnStartup": false
 }
 ```
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `Hotkey` | string | `"Win+W"` | Keyboard shortcut to trigger scatter. Supports modifiers: `Win`, `Ctrl`, `Alt`, `Shift` |
-| `EnableHotCorners` | bool | `true` | Whether moving the cursor to a screen corner triggers scatter |
-| `HotCornerPosition` | string | `"TopLeft"` | Which corner activates scatter. Options: `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight` |
-| `HotCornerDelay` | int | `500` | Milliseconds the cursor must stay in the corner before triggering |
-| `AnimationSpeed` | double | `0.25` | Duration of scatter/return animation in seconds |
-| `RunOnStartup` | bool | `false` | Launch at logon via HKCU Run key (also toggleable from the tray menu) |
+| `Hotkey` | string | `"Win+W"` | Keyboard shortcut to open/close the overview. Modifiers: `Win`, `Ctrl`, `Alt`, `Shift` |
+| `EnableHotCorners` | bool | `true` | Whether moving the cursor to a screen corner opens the overview |
+| `HotCornerPosition` | string | `"TopLeft"` | `TopLeft`, `TopRight`, `BottomLeft` or `BottomRight` |
+| `HotCornerDelay` | int | `500` | Milliseconds the cursor must stay in the corner |
+| `DisableHotCornerInFullscreen` | bool | `true` | Ignore the hot corner while a fullscreen app is in front |
+| `AnimationSpeed` | double | `0.25` | Duration of the scatter/return animation in seconds (0 to 3) |
+| `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
+| `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
+| `KeepWallpaperAnimating` | bool | `true` | With Wallpaper Engine or Lively running, keep the wallpaper animating behind the overview even if a maximized window would normally pause it (the windows' maximized flag is cleared while the overview is open and put back when it closes; their size and position don't change) |
+| `RunOnStartup` | bool | `false` | Launch at logon (HKCU Run key); also in the tray menu |
+
+Errors are logged to `%LOCALAPPDATA%\WindowScatter\log.txt` (tray menu > Open log).
 
 ### Hotkey format
 
@@ -84,20 +111,30 @@ Modifiers and key separated by `+`. Examples:
 
 ```
 Win+W
-Ctrl+Alt+Tab
+Ctrl+Alt+Space
 Win+Shift+E
+F13
 ```
+
+Letters, digits, `F1`-`F24`, `Space`, `Tab`, arrows, `Home`/`End`/`PageUp`/`PageDown`, `Insert`/`Delete`, `Num0`-`Num9` and punctuation (`` ` `` `-` `=` `[` `]` `;` `'` `,` `.` `/`) are supported. An invalid hotkey falls back to `Win+W` (and is logged).
 
 ---
 
-## Keyboard Controls (while scatter is active)
+## Controls (while the overview is open)
 
-| Key | Action |
+| Input | Action |
 |---|---|
-| `Tab` / `Shift+Tab` | Cycle through windows forward / backward |
-| `Arrow keys` | Navigate to the nearest window in that direction |
+| Click a thumbnail | Switch to that window |
+| Middle-click a thumbnail / `Delete` | Close that window |
+| Click the background | Dismiss |
+| Type letters/digits | Filter by title or process name |
+| `Backspace` | Edit the filter |
+| `Tab` / `Shift+Tab` | Next / previous window (reading order) |
+| Arrow keys | Nearest window in that direction |
+| `Home` / `End` | First / last window |
 | `Enter` | Switch to the selected window |
-| `Escape` | Dismiss scatter without switching |
+| `Escape` | Clear the filter, or dismiss |
+| Hotkey again | Dismiss |
 
 ---
 
@@ -105,42 +142,50 @@ Win+Shift+E
 
 ```
 WindowScatter/
-├── MainWindow.xaml / .cs          # App entry point, orchestrates all managers
-├── WindowLayoutCalculator.cs      # Scatter layout algorithm (placement & sizing)
-├── WindowAnimationManager.cs      # Timer-based animation loop (scatter & return)
-├── ThumbnailManager.cs            # DWM thumbnail registration and canvas elements
-├── WindowSwitcher.cs              # Handles restoring a window after selection
-├── WindowEnumerator.cs            # Enumerates visible, scatter-eligible windows
-├── DesktopCaptureManager.cs       # Live desktop background capture via DWM
-├── HotCornerManager.cs            # Cursor polling for hot corner activation
-├── MonitorHelper.cs               # Monitor detection and bounds from cursor position
-├── WallpaperManager.cs            # Wallpaper fallback for background image
-├── HotkeyParser.cs                # Parses hotkey strings into virtual key codes
-├── AppSettings.cs                 # Settings model with JSON load/save
-├── WindowInfo.cs                  # Data model for an enumerated window
-├── Win32Interop.cs                # P/Invoke declarations (DWM, User32, etc.)
-└── App.xaml / .cs                 # WPF application bootstrap
+├── App.xaml / .cs                 # Single instance, command line, crash logging
+├── MainWindow.xaml / .cs          # The overlay: open/close state machine, input, selection, filter
+├── OverlayChromeWindow.cs         # Click-through window above the overlay for titles, selection, filter box
+├── ThumbnailManager.cs            # DWM thumbnail registration + their WPF hit targets and labels
+├── WallpaperKeeper.cs            # keeps live wallpapers animating under the overview
+├── WindowWatcher.cs              # WinEvent hooks: windows opened/closed while the overlay is up
+├── WindowAnimationManager.cs      # vsync-paced animation thread (DwmFlush, refresh-counted clock) and idle keep-alive
+├── WindowLayoutCalculator.cs      # Overview layout
+├── WindowEnumerator.cs            # Alt+Tab-style list of windows on a monitor
+├── DesktopCaptureManager.cs       # Live desktop background (DWM thumbnail of the shell desktop)
+├── WallpaperManager.cs            # Wallpaper fallback background
+├── KeyboardHook.cs                # Global hotkey + overlay keys (low-level hook on its own thread)
+├── HotCornerManager.cs            # Hot corner polling
+├── TrayIcon.cs                    # Notification-area icon and menu
+├── PerformanceBoost.cs            # Priority / timer / working-set tweaks while open
+├── AppSettings.cs                 # settings.json load/save/validation
+├── HotkeyParser.cs                # "Win+W" -> modifiers + virtual key
+├── MonitorHelper.cs               # Monitor bounds and DPI
+├── WindowInfo.cs                  # Data types
+├── Log.cs                         # %LOCALAPPDATA%\WindowScatter\log.txt
+└── Win32Interop.cs                # P/Invoke declarations
 ```
+
+`spike/DCompSpike` is a standalone experiment with DirectComposition thumbnail visuals; it is not part of the app build.
 
 ---
 
 ## How It Works
 
-1. A low-level keyboard hook intercepts the configured hotkey system-wide
-2. On trigger, `WindowEnumerator` lists all visible windows on the active monitor
-3. `WindowLayoutCalculator` computes scatter positions, scaling windows down to ~15–50% of original size and distributing them across the screen without overlap, biased toward preserving each window's original screen region
-4. `DesktopCaptureManager` captures a live DWM thumbnail of the desktop as the blurred background
-5. `ThumbnailManager` registers a DWM thumbnail for each window and places transparent click-capture borders over them on a WPF Canvas
-6. `WindowAnimationManager` runs an animation loop interpolating each thumbnail from its real position to its scatter position
-7. On click or keyboard Enter, `WindowSwitcher` runs the reverse animation and calls `SetForegroundWindow` on the chosen handle
+1. A low-level keyboard hook (on its own thread) catches the hotkey system-wide
+2. `WindowEnumerator` lists the Alt+Tab-eligible windows on the monitor under the cursor
+3. `WindowLayoutCalculator` scatters slots across the screen (balanced by quadrant), gives each window the slot nearest its real position, then evens out the sizes and grows all thumbnails together, pushing overlapping ones apart, until they fill the screen
+4. The overlay is prepared off-screen: a DWM thumbnail of the desktop as the background, then one thumbnail per window placed exactly over the real window
+5. The overlay moves on-screen and `WindowAnimationManager` animates the thumbnails to their slots while the desktop dims; titles and the selection ring are drawn by `OverlayChromeWindow`, which sits above the DWM thumbnails
+6. On selection, everything animates back, the chosen window is activated, and the overlay hides, revealing the real windows exactly where the thumbnails were
 
 ---
 
 ## Known Limitations
 
-- Windows only. Relies heavily on DWM and Win32 APIs
-- No settings UI (yet). Configuration requires manually editing `settings.json` (or the tray menu for startup)
-- No much visual
+- Windows only; relies heavily on DWM and Win32 APIs
+- Minimized windows are not shown (DWM has nothing to draw for them)
+- One monitor at a time: the overview shows the windows of the monitor under the cursor
+- No settings window yet: edit `settings.json` (changes apply live) or use the tray menu
 
 ---
 

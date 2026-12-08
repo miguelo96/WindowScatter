@@ -1,307 +1,361 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class ThumbnailManager
+    /// <summary>
+    /// Owns the DWM thumbnails and their WPF companions: an invisible hit target
+    /// on the overlay (input) and a highlight ring + title label on the chrome
+    /// window (visuals). All methods run on the UI thread except
+    /// <see cref="PushToDwm"/>, which the animation thread calls every frame.
+    /// </summary>
+    internal sealed class ThumbnailManager
     {
-        private readonly Canvas scatterCanvas;
-        private readonly List<WindowThumb> windowThumbs;
-        private readonly IntPtr ownerWindowHandle;
-        private readonly Action<IntPtr> onWindowClicked;
-        private readonly Action<IntPtr> onWindowHovered;
+        private static readonly Brush HighlightBrush = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
+        private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 24, 24, 26));
+        private static readonly Brush DimmedLabelBackground = new SolidColorBrush(Color.FromArgb(110, 24, 24, 26));
 
-        public ThumbnailManager(Canvas scatterCanvas, List<WindowThumb> windowThumbs,
-            IntPtr ownerWindowHandle, Action<IntPtr> onWindowClicked, Action<IntPtr> onWindowHovered)
+        private readonly IntPtr ownerHwnd;
+        private readonly Canvas hitCanvas;
+        private readonly Canvas chromeCanvas;
+        private readonly List<WindowThumb> thumbs = new List<WindowThumb>();
+        private double dpiScale = 1.0;
+        private bool showTitles = true;
+
+        public event Action<WindowThumb, MouseButton>? ThumbClicked;
+        public event Action<WindowThumb>? ThumbHovered;
+
+        public IReadOnlyList<WindowThumb> Thumbs => thumbs;
+
+        /// <summary>Immutable copy for the animation thread (never hand it the live list).</summary>
+        public WindowThumb[] Snapshot() => thumbs.ToArray();
+
+        static ThumbnailManager()
         {
-            this.scatterCanvas = scatterCanvas;
-            this.windowThumbs = windowThumbs;
-            this.ownerWindowHandle = ownerWindowHandle;
-            this.onWindowClicked = onWindowClicked;
-            this.onWindowHovered = onWindowHovered;
+            HighlightBrush.Freeze();
+            LabelBackground.Freeze();
+            DimmedLabelBackground.Freeze();
         }
 
-        /// <param name="dpiScale">Effective DPI scale of the target monitor (dpi/96).
-        /// Layout coordinates are physical pixels (DWM space); WPF click targets
-        /// live in DIPs, so geometry is divided by this scale (#10).</param>
-        public void RegisterThumbnails(List<WindowLayout> layouts, WindowAnimationManager animationManager, double dpiScale = 1.0)
+        public ThumbnailManager(IntPtr ownerHwnd, Canvas hitCanvas, Canvas chromeCanvas)
         {
-            if (dpiScale <= 0) dpiScale = 1.0;
+            this.ownerHwnd = ownerHwnd;
+            this.hitCanvas = hitCanvas;
+            this.chromeCanvas = chromeCanvas;
+        }
 
-            foreach (var layout in layouts)
+        /// <summary>
+        /// Registers one DWM thumbnail per layout, in the given order (first =
+        /// bottom-most: DWM stacks thumbnails in registration order). Thumbnails
+        /// start exactly over their real windows.
+        /// </summary>
+        public void Register(IEnumerable<WindowLayout> layoutsBottomToTop, double dpiScale, bool showTitles)
+        {
+            this.dpiScale = dpiScale <= 0 ? 1.0 : dpiScale;
+            this.showTitles = showTitles;
+
+            foreach (var layout in layoutsBottomToTop)
+                Add(layout);
+        }
+
+        /// <summary>
+        /// Registers one more thumbnail on top of the others, starting over its real
+        /// window. Also used for windows that open while the overlay is up.
+        /// </summary>
+        public WindowThumb? Add(WindowLayout layout, ThumbRect? start = null, byte? startOpacity = null)
+        {
+            var win = layout.Window;
+            if (DwmRegisterThumbnail(ownerHwnd, win.Handle, out IntPtr handle) != 0 || handle == IntPtr.Zero)
+                return null;
+
+            var original = new ThumbRect(win.FrameRect.Left, win.FrameRect.Top, win.FrameRect.Width, win.FrameRect.Height);
+            var thumb = new WindowThumb
             {
-                var win = layout.Window;
-                bool wasMinimized = IsIconic(win.Handle);
+                Window = win,
+                ThumbnailHandle = handle,
+                Original = original,
+                Current = start ?? original,
+                Slot = new ThumbRect(layout.X, layout.Y, layout.Width, layout.Height),
+            };
 
-                IntPtr thumbHandle;
-                int res = DwmRegisterThumbnail(ownerWindowHandle, win.Handle, out thumbHandle);
+            CreateElements(thumb);
+            PushToDwm(thumb, startOpacity);
+            thumbs.Add(thumb);
+            return thumb;
+        }
 
-                if (res != 0 || thumbHandle == IntPtr.Zero)
-                    continue;
+        /// <summary>Hides a thumbnail's title while it flies in; <see cref="SetInteractive"/> shows it again.</summary>
+        public void HideLabel(WindowThumb thumb) => thumb.Label.Visibility = Visibility.Hidden;
 
-                RECT currentRect = win.OriginalRect;
-                double startX = currentRect.Left;
-                double startY = currentRect.Top;
-                double startW = currentRect.Right - currentRect.Left;
-                double startH = currentRect.Bottom - currentRect.Top;
+        public bool Contains(IntPtr windowHandle)
+        {
+            foreach (var t in thumbs)
+                if (t.WindowHandle == windowHandle) return true;
+            return false;
+        }
 
-                double targetW = layout.Width / dpiScale;
-                double targetH = layout.Height / dpiScale;
-                double targetX = layout.X / dpiScale;
-                double targetY = layout.Y / dpiScale;
+        private void CreateElements(WindowThumb thumb)
+        {
+            thumb.ClickTarget = new Border
+            {
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                IsHitTestVisible = false,
+                Tag = thumb,
+            };
+            thumb.ClickTarget.MouseDown += ClickTarget_MouseDown;
+            thumb.ClickTarget.MouseEnter += ClickTarget_MouseEnter;
+            hitCanvas.Children.Add(thumb.ClickTarget);
 
-                var clickBorder = new Border
+            thumb.Highlight = new Border
+            {
+                BorderThickness = new Thickness(3),
+                BorderBrush = HighlightBrush,
+                CornerRadius = new CornerRadius(9),
+                Opacity = 0,
+                Effect = new DropShadowEffect { BlurRadius = 16, ShadowDepth = 0, Opacity = 0.7, Color = Colors.Black },
+            };
+            chromeCanvas.Children.Add(thumb.Highlight);
+
+            thumb.LabelIcon = new Image
+            {
+                Width = 16,
+                Height = 16,
+                Margin = new Thickness(0, 0, 7, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+            };
+            RenderOptions.SetBitmapScalingMode(thumb.LabelIcon, BitmapScalingMode.HighQuality);
+
+            var text = new TextBlock
+            {
+                Text = thumb.Window.Title,
+                Foreground = Brushes.White,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(thumb.LabelIcon);
+            row.Children.Add(text);
+
+            thumb.Label = new Border
+            {
+                Background = LabelBackground,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(9, 4, 10, 4),
+                Child = row,
+                Visibility = showTitles ? Visibility.Visible : Visibility.Collapsed,
+            };
+            chromeCanvas.Children.Add(thumb.Label);
+
+            PositionElements(thumb, thumb.Slot);
+        }
+
+        /// <summary>Places the WPF companions of a thumbnail at a physical-px rect.</summary>
+        private void PositionElements(WindowThumb thumb, ThumbRect r)
+        {
+            double x = r.X / dpiScale, y = r.Y / dpiScale, w = r.W / dpiScale, h = r.H / dpiScale;
+
+            thumb.ClickTarget.Width = Math.Max(1, w);
+            thumb.ClickTarget.Height = Math.Max(1, h);
+            Canvas.SetLeft(thumb.ClickTarget, x);
+            Canvas.SetTop(thumb.ClickTarget, y);
+
+            const double ring = 6;
+            thumb.Highlight.Width = w + ring * 2;
+            thumb.Highlight.Height = h + ring * 2;
+            Canvas.SetLeft(thumb.Highlight, x - ring);
+            Canvas.SetTop(thumb.Highlight, y - ring);
+
+            double maxLabel = Math.Max(160, w + 40);
+            var text = (TextBlock)((StackPanel)thumb.Label.Child).Children[1];
+            text.MaxWidth = Math.Max(60, maxLabel - 50);
+            thumb.Label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double labelW = Math.Min(thumb.Label.DesiredSize.Width, maxLabel);
+            Canvas.SetLeft(thumb.Label, x + (w - labelW) / 2);
+            Canvas.SetTop(thumb.Label, y + h + 8);
+        }
+
+        /// <summary>
+        /// Sends the thumbnail's current rect/opacity to DWM. Thread-safe: called
+        /// from the animation thread every frame.
+        /// </summary>
+        public static void PushToDwm(WindowThumb thumb, byte? opacityOverride = null)
+        {
+            IntPtr handle = thumb.ThumbnailHandle;
+            if (handle == IntPtr.Zero) return;
+
+            var r = thumb.Current;
+            var props = new DWM_THUMBNAIL_PROPERTIES
+            {
+                dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+                rcSource = thumb.Window.SourceRect,
+                opacity = opacityOverride ?? thumb.Opacity,
+                fVisible = true,
+                fSourceClientAreaOnly = false,
+            };
+            props.rcDestination.Left = (int)Math.Round(r.X);
+            props.rcDestination.Top = (int)Math.Round(r.Y);
+            props.rcDestination.Right = (int)Math.Round(r.X + r.W);
+            props.rcDestination.Bottom = (int)Math.Round(r.Y + r.H);
+            DwmUpdateThumbnailProperties(handle, ref props);
+        }
+
+        /// <summary>Enables or disables hit targets (off while animating).</summary>
+        public void SetInteractive(bool interactive)
+        {
+            foreach (var t in thumbs)
+            {
+                if (interactive)
                 {
-                    Background = System.Windows.Media.Brushes.Transparent,
-                    Width = targetW,
-                    Height = targetH,
-                    Cursor = Cursors.Hand,
-                    IsHitTestVisible = false
-                };
+                    PositionElements(t, t.Current);
+                    t.Label.Visibility = showTitles ? Visibility.Visible : Visibility.Collapsed;
+                }
+                t.ClickTarget.IsHitTestVisible = interactive;
+            }
+        }
 
-                Canvas.SetLeft(clickBorder, targetX);
-                Canvas.SetTop(clickBorder, targetY);
-
-                var highlightBorder = new Border
-                {
-                    Width = targetW + 10,
-                    Height = targetH + 10,
-                    BorderThickness = new System.Windows.Thickness(3),
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(255, 255, 255)),
-                    CornerRadius = new System.Windows.CornerRadius(8),
-                    Opacity = 0,
-                    IsHitTestVisible = false,
-                    Effect = new DropShadowEffect
-                    {
-                        BlurRadius = 18,
-                        ShadowDepth = 0,
-                        Opacity = 0.65,
-                        Color = Colors.Black
-                    }
-                };
-
-                Canvas.SetLeft(highlightBorder, targetX - 5);
-                Canvas.SetTop(highlightBorder, targetY - 5);
-
-                var titleLabel = new TextBlock
-                {
-                    Text = TrimTitle(win.Title),
-                    Width = Math.Max(140, targetW),
-                    Foreground = Brushes.White,
-                    FontSize = 13,
-                    FontWeight = System.Windows.FontWeights.SemiBold,
-                    TextAlignment = System.Windows.TextAlignment.Center,
-                    TextTrimming = System.Windows.TextTrimming.CharacterEllipsis,
-                    Opacity = 0,
-                    IsHitTestVisible = false,
-                    Effect = new DropShadowEffect
-                    {
-                        BlurRadius = 8,
-                        ShadowDepth = 1,
-                        Opacity = 0.9,
-                        Color = Colors.Black
-                    }
-                };
-
-                Canvas.SetLeft(titleLabel, targetX + (targetW - titleLabel.Width) / 2);
-                Canvas.SetTop(titleLabel, targetY + targetH + 8);
-
-                var thumb = new WindowThumb
-                {
-                    WindowHandle = win.Handle,
-                    ThumbnailHandle = thumbHandle,
-                    WasMinimized = wasMinimized,
-                    ClickBorder = clickBorder,
-                    HighlightBorder = highlightBorder,
-                    TitleLabel = titleLabel,
-
-                    StartX = startX,
-                    StartY = startY,
-                    StartWidth = startW,
-                    StartHeight = startH,
-
-                    TargetX = layout.X,
-                    TargetY = layout.Y,
-                    TargetWidth = layout.Width,
-                    TargetHeight = layout.Height,
-
-                    CurrentX = startX,
-                    CurrentY = startY,
-                    CurrentWidth = startW,
-                    CurrentHeight = startH
-                };
-
-                animationManager.UpdateThumbnailPosition(thumb);
-
-                clickBorder.Tag = thumb.WindowHandle;
-                clickBorder.MouseDown += ClickBorder_MouseDown;
-                clickBorder.MouseEnter += ClickBorder_MouseEnter;
-
-                scatterCanvas.Children.Add(highlightBorder);
-                scatterCanvas.Children.Add(titleLabel);
-                scatterCanvas.Children.Add(clickBorder);
-                windowThumbs.Add(thumb);
+        public void SetSelected(WindowThumb? selected)
+        {
+            foreach (var t in thumbs)
+            {
+                bool on = ReferenceEquals(t, selected);
+                t.Highlight.Opacity = on ? 1 : 0;
+                Panel.SetZIndex(t.Label, on ? 1 : 0);
             }
         }
 
         /// <summary>
-        /// Re-aligns WPF click/highlight borders with the live DWM thumbnail
-        /// positions. Called on the UI thread once the scatter animation settles,
-        /// so hit-testing matches what the user actually sees (#10). Must use the
-        /// same DPI scale that was passed to <see cref="RegisterThumbnails"/>.
+        /// Case-insensitive match on title and process name; every space-separated
+        /// word must match. Non-matching thumbnails are dimmed, not removed, so the
+        /// layout doesn't jump around while typing.
         /// </summary>
-        public void SyncClickBordersToThumbs(double dpiScale)
+        public int ApplyFilter(string filter)
         {
-            if (dpiScale <= 0) dpiScale = 1.0;
-
-            foreach (var thumb in windowThumbs)
+            string[] words = filter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            int matches = 0;
+            foreach (var t in thumbs)
             {
-                if (thumb.ClickBorder == null) continue;
+                bool match = words.All(w =>
+                    t.Window.Title.Contains(w, StringComparison.OrdinalIgnoreCase) ||
+                    t.Window.ProcessName.Contains(w, StringComparison.OrdinalIgnoreCase));
+                t.MatchesFilter = match;
+                t.Opacity = match ? (byte)255 : (byte)70;
+                t.Label.Background = match ? LabelBackground : DimmedLabelBackground;
+                t.Label.Opacity = match ? 1 : 0.45;
+                PushToDwm(t);
+                if (match) matches++;
+            }
+            return matches;
+        }
 
-                double x = thumb.CurrentX / dpiScale;
-                double y = thumb.CurrentY / dpiScale;
-                double w = thumb.CurrentWidth / dpiScale;
-                double h = thumb.CurrentHeight / dpiScale;
+        /// <summary>
+        /// DWM stacks thumbnails by registration order, not WPF Z-order, so
+        /// re-register the chosen one to keep it on top during the return animation.
+        /// </summary>
+        public void BringToFront(WindowThumb thumb)
+        {
+            if (!thumbs.Remove(thumb)) return;
+            thumbs.Add(thumb);
 
-                thumb.ClickBorder.Width = w;
-                thumb.ClickBorder.Height = h;
-                Canvas.SetLeft(thumb.ClickBorder, x);
-                Canvas.SetTop(thumb.ClickBorder, y);
-
-                if (thumb.HighlightBorder != null)
-                {
-                    thumb.HighlightBorder.Width = w + 10;
-                    thumb.HighlightBorder.Height = h + 10;
-                    Canvas.SetLeft(thumb.HighlightBorder, x - 5);
-                    Canvas.SetTop(thumb.HighlightBorder, y - 5);
-                }
-
-                if (thumb.TitleLabel != null)
-                {
-                    thumb.TitleLabel.Width = Math.Max(140, w);
-                    Canvas.SetLeft(thumb.TitleLabel, x + (w - thumb.TitleLabel.Width) / 2);
-                    Canvas.SetTop(thumb.TitleLabel, y + h + 8);
-                }
+            IntPtr old = thumb.ThumbnailHandle;
+            if (DwmRegisterThumbnail(ownerHwnd, thumb.WindowHandle, out IntPtr fresh) == 0 && fresh != IntPtr.Zero)
+            {
+                thumb.ThumbnailHandle = fresh;
+                PushToDwm(thumb);
+                if (old != IntPtr.Zero) DwmUnregisterThumbnail(old);
             }
         }
 
-        public void SetSelectedWindow(IntPtr windowHandle)
+        public void Remove(WindowThumb thumb)
         {
-            foreach (var thumb in windowThumbs)
-            {
-                bool isSelected = thumb.WindowHandle == windowHandle;
-
-                if (thumb.HighlightBorder != null)
-                    thumb.HighlightBorder.Opacity = isSelected ? 1 : 0;
-
-                if (thumb.TitleLabel != null)
-                    thumb.TitleLabel.FontSize = isSelected ? 14 : 13;
-            }
+            if (!thumbs.Remove(thumb)) return;
+            IntPtr h = thumb.ThumbnailHandle;
+            thumb.ThumbnailHandle = IntPtr.Zero;
+            if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
+            hitCanvas.Children.Remove(thumb.ClickTarget);
+            chromeCanvas.Children.Remove(thumb.Highlight);
+            chromeCanvas.Children.Remove(thumb.Label);
         }
 
-        public void ShowLabels(bool show)
+        public void Clear()
         {
-            foreach (var thumb in windowThumbs)
+            foreach (var t in thumbs)
             {
-                if (thumb.TitleLabel != null)
-                    thumb.TitleLabel.Opacity = show ? 1 : 0;
+                IntPtr h = t.ThumbnailHandle;
+                t.ThumbnailHandle = IntPtr.Zero;
+                if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
             }
+            thumbs.Clear();
+            hitCanvas.Children.Clear();
+            chromeCanvas.Children.Clear();
         }
 
-        public void CleanupAllThumbnails()
+        /// <summary>
+        /// Fills in app icons next to the titles. Done after the animation has
+        /// started (the animation runs on its own thread) so it never delays opening.
+        /// </summary>
+        public void LoadIcons(IEnumerable<WindowThumb>? only = null)
         {
-            foreach (var thumb in windowThumbs)
+            foreach (var t in (only ?? thumbs).ToArray())
             {
+                if (t.LabelIcon.Source != null || !thumbs.Contains(t)) continue;
                 try
                 {
-                    if (thumb.ThumbnailHandle != IntPtr.Zero)
-                        DwmUnregisterThumbnail(thumb.ThumbnailHandle);
+                    var icon = GetWindowIcon(t.WindowHandle);
+                    if (icon != null)
+                    {
+                        t.LabelIcon.Source = icon;
+                        t.LabelIcon.Visibility = Visibility.Visible;
+                        PositionElements(t, t.ClickTarget.IsHitTestVisible ? t.Current : t.Slot);
+                    }
                 }
                 catch { }
             }
-
-            scatterCanvas.Children.Clear();
-            windowThumbs.Clear();
         }
 
-        public void BringThumbnailToFront(IntPtr windowHandle, WindowAnimationManager animationManager)
+        private static ImageSource? GetWindowIcon(IntPtr hwnd)
         {
-            var clickedThumb = windowThumbs.FirstOrDefault(t => t.WindowHandle == windowHandle);
-            if (clickedThumb == null)
-                return;
-
-            scatterCanvas.Children.Remove(clickedThumb.ClickBorder);
-            scatterCanvas.Children.Remove(clickedThumb.HighlightBorder);
-            scatterCanvas.Children.Remove(clickedThumb.TitleLabel);
-            scatterCanvas.Children.Add(clickedThumb.HighlightBorder);
-            scatterCanvas.Children.Add(clickedThumb.TitleLabel);
-            scatterCanvas.Children.Add(clickedThumb.ClickBorder);
-
-            windowThumbs.Remove(clickedThumb);
-            windowThumbs.Add(clickedThumb);
-
-            // DWM thumbnail order follows registration order, not canvas Z-order.
-            if (clickedThumb.ThumbnailHandle != IntPtr.Zero)
+            IntPtr icon = IntPtr.Zero;
+            foreach (int kind in new[] { ICON_SMALL2, ICON_SMALL, ICON_BIG })
             {
-                DwmUnregisterThumbnail(clickedThumb.ThumbnailHandle);
-                clickedThumb.ThumbnailHandle = IntPtr.Zero;
+                // Abort-if-hung: a frozen app must not stall the overlay.
+                if (SendMessageTimeout(hwnd, WM_GETICON, (IntPtr)kind, IntPtr.Zero, SMTO_ABORTIFHUNG, 40, out icon) != IntPtr.Zero
+                    && icon != IntPtr.Zero)
+                    break;
+                icon = IntPtr.Zero;
             }
+            if (icon == IntPtr.Zero) icon = GetClassLongPtr(hwnd, GCLP_HICONSM);
+            if (icon == IntPtr.Zero) icon = GetClassLongPtr(hwnd, GCLP_HICON);
+            if (icon == IntPtr.Zero) return null;
 
-            IntPtr newThumb;
-            if (DwmRegisterThumbnail(ownerWindowHandle, clickedThumb.WindowHandle, out newThumb) == 0)
-            {
-                clickedThumb.ThumbnailHandle = newThumb;
-                animationManager.UpdateThumbnailPosition(clickedThumb);
-            }
+            var source = Imaging.CreateBitmapSourceFromHIcon(icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            source.Freeze();
+            return source;
         }
 
-        public void ReregisterAllThumbnails(WindowAnimationManager animationManager)
+        private void ClickTarget_MouseDown(object sender, MouseButtonEventArgs e)
         {
-            foreach (var thumb in windowThumbs)
-            {
-                if (thumb.ThumbnailHandle == IntPtr.Zero)
-                {
-                    IntPtr thumbHandle;
-                    if (DwmRegisterThumbnail(ownerWindowHandle, thumb.WindowHandle, out thumbHandle) == 0)
-                    {
-                        thumb.ThumbnailHandle = thumbHandle;
-                    }
-                }
-
-                animationManager.UpdateThumbnailPosition(thumb);
-            }
-        }
-
-        private void ClickBorder_MouseDown(object sender, MouseButtonEventArgs e)
-        {
-            var border = sender as Border;
-            if (border?.Tag is IntPtr windowHandle)
-            {
-                onWindowClicked?.Invoke(windowHandle);
-            }
-
+            if (sender is Border { Tag: WindowThumb thumb })
+                ThumbClicked?.Invoke(thumb, e.ChangedButton);
             e.Handled = true;
         }
 
-        private void ClickBorder_MouseEnter(object sender, MouseEventArgs e)
+        private void ClickTarget_MouseEnter(object sender, MouseEventArgs e)
         {
-            var border = sender as Border;
-            if (border?.Tag is IntPtr windowHandle)
-            {
-                onWindowHovered?.Invoke(windowHandle);
-            }
-        }
-
-        private static string TrimTitle(string title)
-        {
-            title = title.Trim();
-            return title.Length <= 80 ? title : title.Substring(0, 77) + "...";
+            if (sender is Border { Tag: WindowThumb thumb })
+                ThumbHovered?.Invoke(thumb);
         }
     }
 }

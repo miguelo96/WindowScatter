@@ -1,128 +1,139 @@
 ﻿using System;
-using System.Runtime.InteropServices;
-using System.Windows;
+using System.Diagnostics;
 using System.Windows.Threading;
+using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class HotCornerManager
+    /// <summary>
+    /// Polls the cursor and fires when it dwells in the configured corner of
+    /// whichever monitor it is on.
+    ///
+    /// After firing, the corner is disarmed until the cursor leaves it: the old
+    /// 2s cooldown meant that dismissing the overlay with Esc while the mouse was
+    /// still parked in the corner re-opened it half a second later.
+    /// </summary>
+    internal sealed class HotCornerManager
     {
-        [DllImport("user32.dll")]
-        private static extern bool GetCursorPos(out POINT lpPoint);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct POINT
-        {
-            public int X;
-            public int Y;
-        }
+        private const int CornerThreshold = 5;
 
         private readonly DispatcherTimer timer;
-        private readonly Action onHotCornerTriggered;
-        private readonly AppSettings settings;
-        private DateTime? cornerEnteredTime = null;
-        private bool isInCorner = false;
-        private const int CORNER_THRESHOLD = 5;
-        private bool isOnCooldown = false;
+        private readonly Func<AppSettings> getSettings;
+        private readonly Action onTriggered;
+        private readonly Stopwatch dwell = new Stopwatch();
+        private bool armed = true;
 
-        public HotCornerManager(AppSettings settings, Action onTriggered)
+        public HotCornerManager(Func<AppSettings> getSettings, Action onTriggered)
         {
-            this.settings = settings;
-            this.onHotCornerTriggered = onTriggered;
-
-            timer = new DispatcherTimer();
-            timer.Interval = TimeSpan.FromMilliseconds(50);
+            this.getSettings = getSettings;
+            this.onTriggered = onTriggered;
+            timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
             timer.Tick += Timer_Tick;
         }
 
-        public void Start()
+        /// <summary>Starts or stops polling to match the current settings.</summary>
+        public void Refresh()
         {
-            if (settings.EnableHotCorners)
+            if (getSettings().EnableHotCorners)
             {
-                timer.Start();
+                if (!timer.IsEnabled) timer.Start();
+            }
+            else
+            {
+                Stop();
             }
         }
 
         public void Stop()
         {
             timer.Stop();
-            cornerEnteredTime = null;
-            isInCorner = false;
+            dwell.Reset();
+            armed = true;
         }
 
         private void Timer_Tick(object? sender, EventArgs e)
         {
-            if (!settings.EnableHotCorners)
+            var settings = getSettings();
+            if (!GetCursorPos(out POINT cursor))
                 return;
 
-            POINT cursorPos;
-            if (!GetCursorPos(out cursorPos))
+            var monitor = MonitorHelper.GetMonitorFromPoint(cursor.X, cursor.Y);
+            if (!IsInCorner(cursor, monitor, settings.HotCornerPosition))
+            {
+                dwell.Reset();
+                armed = true;
+                return;
+            }
+
+            if (!armed)
                 return;
 
-            // Per-monitor detection: with a secondary monitor on the left,
-            // cursor X is negative there, so testing against the primary
-            // screen size would fire along the whole top edge (#13).
-            var monitor = MonitorHelper.GetMonitorFromPoint(cursorPos.X, cursorPos.Y);
-
-            bool inCornerNow = IsInHotCorner(cursorPos, monitor);
-
-            if (inCornerNow && !isInCorner)
+            // Dragging something (a window, a file) into the corner isn't a request.
+            if (IsMouseButtonDown())
             {
-                isInCorner = true;
-                cornerEnteredTime = DateTime.Now;
+                dwell.Reset();
+                return;
             }
-            else if (inCornerNow && isInCorner)
-            {
-                if (cornerEnteredTime.HasValue)
-                {
-                    var elapsed = (DateTime.Now - cornerEnteredTime.Value).TotalMilliseconds;
-                    if (elapsed >= settings.HotCornerDelay)
-                    {
-                        if (isOnCooldown)
-                            return;
 
-                        isOnCooldown = true;
-                        cornerEnteredTime = null;
-                        isInCorner = false;
-                        onHotCornerTriggered?.Invoke();
+            if (!dwell.IsRunning)
+                dwell.Start();
 
-                        var cooldownTimer = new DispatcherTimer();
-                        cooldownTimer.Interval = TimeSpan.FromSeconds(2);
-                        cooldownTimer.Tick += (s, args) =>
-                        {
-                            isOnCooldown = false;
-                            cooldownTimer.Stop();
-                        };
-                        cooldownTimer.Start();
-                    }
-                }
-            }
-            else if (!inCornerNow && isInCorner)
-            {
-                isInCorner = false;
-                cornerEnteredTime = null;
-            }
+            if (dwell.ElapsedMilliseconds < settings.HotCornerDelay)
+                return;
+
+            dwell.Reset();
+            armed = false;
+
+            if (settings.DisableHotCornerInFullscreen && IsFullscreenAppInFront(monitor))
+                return;
+
+            onTriggered();
         }
 
-        private bool IsInHotCorner(POINT cursor, MonitorHelper.MonitorBounds monitor)
+        private static bool IsMouseButtonDown() =>
+            (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0;
+
+        private static bool IsInCorner(POINT c, MonitorHelper.MonitorBounds m, string corner)
         {
-            switch (settings.HotCornerPosition.ToLower())
+            bool left = c.X <= m.Left + CornerThreshold;
+            bool right = c.X >= m.Right - 1 - CornerThreshold;
+            bool top = c.Y <= m.Top + CornerThreshold;
+            bool bottom = c.Y >= m.Bottom - 1 - CornerThreshold;
+
+            return corner switch
             {
-                case "topleft":
-                    return cursor.X <= monitor.Left + CORNER_THRESHOLD && cursor.Y <= monitor.Top + CORNER_THRESHOLD;
+                "TopLeft" => left && top,
+                "TopRight" => right && top,
+                "BottomLeft" => left && bottom,
+                "BottomRight" => right && bottom,
+                _ => false
+            };
+        }
 
-                case "topright":
-                    return cursor.X >= monitor.Right - CORNER_THRESHOLD && cursor.Y <= monitor.Top + CORNER_THRESHOLD;
+        /// <summary>
+        /// True when the foreground window covers the whole monitor (games,
+        /// fullscreen video, presentations) - the hot corner is a common source of
+        /// accidental triggers there.
+        /// </summary>
+        private static bool IsFullscreenAppInFront(MonitorHelper.MonitorBounds monitor)
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
 
-                case "bottomleft":
-                    return cursor.X <= monitor.Left + CORNER_THRESHOLD && cursor.Y >= monitor.Bottom - CORNER_THRESHOLD;
+            string cls = GetWindowClass(fg);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd")
+                return false;
 
-                case "bottomright":
-                    return cursor.X >= monitor.Right - CORNER_THRESHOLD && cursor.Y >= monitor.Bottom - CORNER_THRESHOLD;
+            // A maximized window can cover the monitor too (auto-hide taskbar),
+            // but that's normal desktop use, not a fullscreen app.
+            if (IsZoomed(fg))
+                return false;
 
-                default:
-                    return false;
-            }
+            if (!GetWindowRect(fg, out RECT r)) return false;
+            return r.Left <= monitor.Left && r.Top <= monitor.Top &&
+                   r.Right >= monitor.Right && r.Bottom >= monitor.Bottom;
         }
     }
 }
