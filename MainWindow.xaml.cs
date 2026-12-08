@@ -55,6 +55,7 @@ namespace WindowScatter
         private WindowThumb? selected;
         private string filter = string.Empty;
         private IntPtr previousForeground;
+        private IntPtr startedFrom; // the active window when the overview opened
 
         // Desktop background opacity, animated between 255 and the dim level.
         private volatile byte desktopOpacity = 255;
@@ -81,9 +82,20 @@ namespace WindowScatter
             if (!keyboardHook.IsInstalled)
                 Log.Info("Keyboard hook unavailable; hotkey disabled, overlay keys handled by WPF");
 
+            // The hot corner toggles: hitting it again while the overview is up goes
+            // back to the window you started from.
             hotCorners = new HotCornerManager(() => settings, () =>
             {
-                if (state == OverlayState.Hidden) Open();
+                if (state == OverlayState.Hidden)
+                {
+                    Open();
+                }
+                else if (state == OverlayState.Open || state == OverlayState.Opening)
+                {
+                    if (startedFrom != IntPtr.Zero && IsWindow(startedFrom))
+                        previousForeground = startedFrom;
+                    Dismiss(null);
+                }
             });
 
             tray = new TrayIcon(
@@ -146,6 +158,8 @@ namespace WindowScatter
         {
             keyboardHook.Hotkey = HotkeyParser.Parse(settings.Hotkey);
             hotCorners.Refresh();
+            if (thumbs != null && state != OverlayState.Hidden)
+                thumbs.SetHighlightColor(settings.ResolveHighlightColor());
             tray.Update(settings, keyboardHook.Hotkey.ToString());
         }
 
@@ -238,7 +252,7 @@ namespace WindowScatter
                     return;
                 }
 
-                previousForeground = GetForegroundWindow();
+                previousForeground = startedFrom = GetForegroundWindow();
                 watcher.Start();
                 var layouts = WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
 
@@ -264,7 +278,7 @@ namespace WindowScatter
                 if (desktop.Capture(hwnd, monitor))
                 {
                     wallpaper.Clear();
-                    if (settings.BlurBackground && backdrop.ShowUnder(hwnd, monitor, dpiScale))
+                    if (settings.BlurBackground && backdrop.Prepare(monitor, heightPx, dpiScale))
                     {
                         SetBlur(true);
                         DimOverlay.Opacity = settings.BackgroundDim;
@@ -294,6 +308,7 @@ namespace WindowScatter
                 }
                 desktopOpacity = 255;
 
+                thumbs.SetHighlightColor(settings.ResolveHighlightColor());
                 // Enumeration is top-first; DWM stacks in registration order.
                 thumbs.Register(Enumerable.Reverse(layouts), dpiScale, settings.ShowWindowTitles);
                 if (thumbs.Thumbs.Count == 0)
@@ -312,7 +327,7 @@ namespace WindowScatter
                 ForceForegroundWindow(hwnd);
                 Activate();
                 Focus();
-                backdrop.KeepUnder(hwnd);
+                backdrop.MoveUnder(hwnd, monitor, heightPx);
                 RaiseTaskbars();
 
                 keyboardHook.CaptureOverlayKeys = true;
@@ -634,7 +649,7 @@ namespace WindowScatter
             foreach (var t in thumbs.Thumbs) t.Opacity = 255;
 
             byte from = desktopOpacity;
-            animation.Animate(thumbs.Snapshot(), t => t.Original, settings.AnimationSpeed, refreshPeriodMs,
+            animation.Animate(thumbs.Snapshot(), t => t.Original, settings.ReturnDuration, refreshPeriodMs,
                 e => SetDesktopOpacity(Lerp(from, 255, e)),
                 () => FinishDismiss(target), "return");
         }
@@ -670,9 +685,11 @@ namespace WindowScatter
             watcher.Stop();
             animation.Stop();
 
+            // Backdrop first: it is topmost, and hidden after the overlay it would
+            // flash the wallpaper over every window.
+            backdrop.HideBackdrop();
             Hide();
             chrome.HideChrome();
-            backdrop.HideBackdrop();
 
             thumbs?.Clear();
             wallpaperKeeper.Restore();
@@ -683,7 +700,7 @@ namespace WindowScatter
             selectOnLand = null;
             decorationsHidden = false;
             filter = string.Empty;
-            previousForeground = IntPtr.Zero;
+            previousForeground = startedFrom = IntPtr.Zero;
             boost.Exit();
             state = OverlayState.Hidden;
         }

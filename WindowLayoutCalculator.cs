@@ -35,6 +35,52 @@ namespace WindowScatter
             double scaleFactor = Math.Sqrt(targetTotalArea / Math.Max(1, totalOriginalArea));
             scaleFactor = Math.Max(0.15, Math.Min(0.6, scaleFactor));
 
+            // The scatter is random, and some draws grow much better than others (three
+            // windows that land in one column cap everyone's size at a third of the
+            // screen height, leaving the rest empty). So draw several and keep the one
+            // with the biggest thumbnails that also stays closest to where the windows
+            // really are, so a window in the middle of the screen stays in the middle.
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            int n = windows.Count;
+            int draws = n <= 8 ? 24 : n <= 16 ? 12 : 6;
+            double diag = Dist(ctx.ScreenW, ctx.ScreenH);
+            List<WindowLayout> result = null!;
+            double bestScore = double.MinValue;
+            for (int draw = 0; draw < draws; draw++)
+            {
+                var candidate = Scatter(windows, scaleFactor, ctx);
+                double g = Fill(candidate, ctx);
+
+                double off = 0;
+                foreach (var l in candidate)
+                {
+                    double wx = (l.Window.FrameRect.Left + l.Window.FrameRect.Right) / 2.0 - ctx.OriginX;
+                    double wy = (l.Window.FrameRect.Top + l.Window.FrameRect.Bottom) / 2.0 - ctx.OriginY;
+                    off += Dist(l.X + l.Width / 2 - wx, l.Y + l.Height / 2 - wy) / diag;
+                }
+                off /= n;
+
+                // Size counts most; each 10% of the screen diagonal a thumbnail ends up
+                // away from its window costs about as much as 10% of size.
+                double score = (g > 0 ? g : 0.01) * (1 - off);
+                if (score > bestScore) { bestScore = score; result = candidate; }
+                if (n == 1) break; // nothing to choose between
+            }
+
+            if (timer.ElapsedMilliseconds > 40)
+                Log.Info($"Layout of {n} windows took {timer.ElapsedMilliseconds} ms");
+
+            foreach (var l in result)
+            {
+                l.X += ctx.OriginX;
+                l.Y += ctx.OriginY;
+            }
+            return result;
+        }
+
+        /// <summary>One random scatter: slots placed one by one, then each window given the slot nearest its real position.</summary>
+        private static List<WindowLayout> Scatter(List<WindowInfo> windows, double scaleFactor, Context ctx)
+        {
             List<WindowLayout> layouts = null!;
             for (int attempt = 0; attempt < MaxAttempts; attempt++)
             {
@@ -49,16 +95,7 @@ namespace WindowScatter
                 if (allPlaced) break;
                 scaleFactor *= 0.85;
             }
-
-            // Preserve the user's spatial context by assigning each window to the nearest slot.
-            var result = AssignWindowsToLayouts(windows, layouts, ctx);
-            Fill(result, ctx);
-            foreach (var l in result)
-            {
-                l.X += ctx.OriginX;
-                l.Y += ctx.OriginY;
-            }
-            return result;
+            return AssignWindowsToLayouts(windows, layouts, ctx);
         }
 
         private static Context MakeContext(ThumbRect area, double dpiScale, bool reserveLabelSpace)
@@ -91,11 +128,12 @@ namespace WindowScatter
         /// belonged to whichever window was placed there first, which used to give a
         /// maximized window a tiny slot and a small one a huge slot.
         /// </summary>
-        private static void Fill(List<WindowLayout> layouts, Context ctx)
+        /// <returns>The common scale reached (0 if the scatter layout had to be kept as is).</returns>
+        private static double Fill(List<WindowLayout> layouts, Context ctx)
         {
             const double MaxOfRealSize = 0.8;
             int n = layouts.Count;
-            if (n == 0) return;
+            if (n == 0) return 0;
 
             double meanArea = layouts.Average(l => Math.Max(1.0, l.Window.Width) * Math.Max(1.0, l.Window.Height));
             var cx = new double[n];
@@ -133,6 +171,7 @@ namespace WindowScatter
 
             // Largest common scale at which everything still fits without overlapping,
             // then a little less, so there's air between the thumbnails.
+            double scale = gMax;
             ThumbRect[]? best = TryScale(gMax);
             if (best == null)
             {
@@ -144,8 +183,10 @@ namespace WindowScatter
                     if (r != null) { lo = mid; best = r; }
                     else hi = mid;
                 }
-                if (best == null) return; // keep the scatter layout as it is
-                best = TryScale(lo * 0.94) ?? best;
+                if (best == null) return 0; // keep the scatter layout as it is
+                scale = lo;
+                var air = TryScale(lo * 0.94);
+                if (air != null) { best = air; scale = lo * 0.94; }
             }
 
             // Center the result.
@@ -160,6 +201,7 @@ namespace WindowScatter
                 layouts[i].Width = best[i].W;
                 layouts[i].Height = best[i].H;
             }
+            return scale;
         }
 
         /// <summary>

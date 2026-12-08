@@ -20,7 +20,6 @@ namespace WindowScatter
     /// </summary>
     internal sealed class ThumbnailManager
     {
-        private static readonly Brush HighlightBrush = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
         private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 24, 24, 26));
         private static readonly Brush DimmedLabelBackground = new SolidColorBrush(Color.FromArgb(110, 24, 24, 26));
 
@@ -29,6 +28,8 @@ namespace WindowScatter
         private readonly Canvas chromeCanvas;
         private readonly List<WindowThumb> thumbs = new List<WindowThumb>();
         private double dpiScale = 1.0;
+        private Color highlightColor = Colors.White;
+        private Brush highlightBrush = Brushes.White;
         private bool showTitles = true;
 
         public event Action<WindowThumb, MouseButton>? ThumbClicked;
@@ -41,7 +42,6 @@ namespace WindowScatter
 
         static ThumbnailManager()
         {
-            HighlightBrush.Freeze();
             LabelBackground.Freeze();
             DimmedLabelBackground.Freeze();
         }
@@ -119,11 +119,10 @@ namespace WindowScatter
             thumb.Highlight = new Border
             {
                 BorderThickness = new Thickness(3),
-                BorderBrush = HighlightBrush,
                 CornerRadius = new CornerRadius(9),
                 Opacity = 0,
-                Effect = new DropShadowEffect { BlurRadius = 16, ShadowDepth = 0, Opacity = 0.7, Color = Colors.Black },
             };
+            StyleHighlight(thumb.Highlight);
             chromeCanvas.Children.Add(thumb.Highlight);
 
             thumb.LabelIcon = new Image
@@ -160,6 +159,23 @@ namespace WindowScatter
             chromeCanvas.Children.Add(thumb.Label);
 
             PositionElements(thumb, thumb.Slot);
+        }
+
+        /// <summary>Sets the selection ring color; its glow takes the same color.</summary>
+        public void SetHighlightColor(Color color)
+        {
+            if (color == highlightColor) return;
+            highlightColor = color;
+            var brush = new SolidColorBrush(Color.FromArgb((byte)(color.A * 0.92), color.R, color.G, color.B));
+            brush.Freeze();
+            highlightBrush = brush;
+            foreach (var t in thumbs) StyleHighlight(t.Highlight);
+        }
+
+        private void StyleHighlight(Border ring)
+        {
+            ring.BorderBrush = highlightBrush;
+            ring.Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 0, Opacity = 0.9, Color = highlightColor };
         }
 
         /// <summary>Places the WPF companions of a thumbnail at a physical-px rect.</summary>

@@ -42,21 +42,35 @@ namespace WindowScatter
             DwmSetWindowAttributeInt(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
         }
 
-        /// <summary>Covers the monitor, directly under <paramref name="overlay"/>. False if the desktop can't be captured.</summary>
-        public bool ShowUnder(IntPtr overlay, MonitorHelper.MonitorBounds monitor, double dpiScale)
+        /// <summary>
+        /// Shows the backdrop off-screen with the live desktop in it, ready for
+        /// <see cref="MoveUnder"/>. It must never come on screen by itself: it is
+        /// topmost and would flash the wallpaper over every window. False if the
+        /// desktop can't be captured.
+        /// </summary>
+        public bool Prepare(MonitorHelper.MonitorBounds monitor, int heightPx, double dpiScale)
         {
             Width = monitor.Width / dpiScale;
-            Height = monitor.Height / dpiScale;
+            Height = heightPx / dpiScale;
             if (!IsVisible) Show();
-            SetWindowPos(hwnd, HWND_TOPMOST, monitor.Left, monitor.Top, monitor.Width, monitor.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            SetWindowPos(hwnd, HWND_TOPMOST, monitor.Left, monitor.Top, monitor.Width, monitor.Height, SWP_NOACTIVATE);
+            SetWindowPos(hwnd, HWND_TOPMOST, -32000, -32000, monitor.Width, heightPx, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             if (!desktop.Capture(hwnd, monitor))
             {
                 HideBackdrop();
                 return false;
             }
-            KeepUnder(overlay);
             return true;
+        }
+
+        /// <summary>
+        /// Moves the prepared backdrop onto the monitor, directly under
+        /// <paramref name="overlay"/> (already on screen and opaque) in the same call,
+        /// so it is never above anything else.
+        /// </summary>
+        public void MoveUnder(IntPtr overlay, MonitorHelper.MonitorBounds monitor, int heightPx)
+        {
+            if (IsVisible)
+                SetWindowPos(hwnd, overlay, monitor.Left, monitor.Top, monitor.Width, heightPx, SWP_NOACTIVATE);
         }
 
         /// <summary>Re-stacks the backdrop directly below the overlay.</summary>

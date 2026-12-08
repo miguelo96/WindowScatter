@@ -10,7 +10,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>3.0.0</Version>
+    <Version>3.1.0</Version>
     <Product>WindowScatter</Product>
     <Description>Exposé-style window overview for Windows</Description>
     <!-- DPI awareness is declared in app.manifest on purpose: this is a WPF app,

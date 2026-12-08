@@ -14,6 +14,7 @@ namespace WindowScatter
         private readonly Icon image;
         private readonly Forms.ToolStripMenuItem scatterItem;
         private readonly Forms.ToolStripMenuItem titlesItem;
+        private readonly Forms.ToolStripMenuItem colorMenu;
         private readonly Forms.ToolStripMenuItem dimItem;
         private readonly Forms.ToolStripMenuItem blurItem;
         private readonly Forms.ToolStripMenuItem startupItem;
@@ -48,6 +49,12 @@ namespace WindowScatter
             backgroundMenu.DropDownItems.Add(blurItem);
             menu.Items.Add(backgroundMenu);
 
+            colorMenu = new Forms.ToolStripMenuItem("Highlight color");
+            colorMenu.DropDownItems.Add(ColorItem("White", "White"));
+            colorMenu.DropDownItems.Add(ColorItem("Blue", "#0A84FF"));
+            colorMenu.DropDownItems.Add(ColorItem("Windows accent color", "Accent"));
+            menu.Items.Add(colorMenu);
+
             titlesItem = new Forms.ToolStripMenuItem("Show window titles");
             titlesItem.Click += (_, _) => updateSettings(s => s.ShowWindowTitles = !s.ShowWindowTitles);
             menu.Items.Add(titlesItem);
@@ -71,6 +78,13 @@ namespace WindowScatter
             icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) onScatter(); };
         }
 
+        private Forms.ToolStripMenuItem ColorItem(string text, string value)
+        {
+            var item = new Forms.ToolStripMenuItem(text) { Tag = value };
+            item.Click += (_, _) => updateSettings(s => s.HighlightColor = value);
+            return item;
+        }
+
         private Forms.ToolStripMenuItem CornerItem(string text, string? corner)
         {
             var item = new Forms.ToolStripMenuItem(text) { Tag = corner };
@@ -89,6 +103,9 @@ namespace WindowScatter
             scatterItem.ShortcutKeyDisplayString = hotkeyText;
             scatterItem.ShowShortcutKeys = true;
             titlesItem.Checked = settings.ShowWindowTitles;
+            foreach (var item in colorMenu.DropDownItems)
+                if (item is Forms.ToolStripMenuItem mi)
+                    mi.Checked = string.Equals(mi.Tag as string, settings.HighlightColor?.Trim(), StringComparison.OrdinalIgnoreCase);
             dimItem.Checked = !settings.BlurBackground;
             blurItem.Checked = settings.BlurBackground;
             startupItem.Checked = settings.RunOnStartup;

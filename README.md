@@ -21,11 +21,12 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
 - **Close windows from the overview**: middle-click a thumbnail (or press Delete). If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
-- **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner
+- **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner. Flick into the corner again while the overview is up to go back to the window you started from
 - **Configurable hotkey** (default `Win+W`); press it again to close the overview
 - **Live settings**: edits to `settings.json` apply immediately, no restart
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
-- **Tray icon**: click to open the overview; menu for hot corner, titles, run-on-startup, settings file and log
+- **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu)
+- **Tray icon**: click to open the overview; menu for hot corner, background, highlight color, titles, run-on-startup, settings file and log
 - **Command line**: `--toggle` and `--quit`, for mouse buttons, Stream Deck, AutoHotkey, etc.
 
 ---
@@ -84,6 +85,8 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "HotCornerDelay": 500,
   "DisableHotCornerInFullscreen": true,
   "AnimationSpeed": 0.25,
+  "ReturnAnimationSpeed": null,
+  "HighlightColor": "White",
   "BackgroundDim": 0.35,
   "ShowWindowTitles": true,
   "BackgroundStyle": "Dim",
@@ -99,7 +102,9 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `HotCornerPosition` | string | `"TopLeft"` | `TopLeft`, `TopRight`, `BottomLeft` or `BottomRight` |
 | `HotCornerDelay` | int | `500` | Milliseconds the cursor must stay in the corner |
 | `DisableHotCornerInFullscreen` | bool | `true` | Ignore the hot corner while a fullscreen app is in front |
-| `AnimationSpeed` | double | `0.25` | Duration of the scatter/return animation in seconds (0 to 3) |
+| `AnimationSpeed` | double | `0.25` | Duration of the scatter animation in seconds (0 to 3) |
+| `ReturnAnimationSpeed` | double or null | `null` | Duration of the return animation in seconds (0 to 3); `null` uses `AnimationSpeed` |
+| `HighlightColor` | string | `"White"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
 | `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `BackgroundStyle` | string | `"Dim"` | `"Dim"` darkens the desktop behind the thumbnails; `"Blur"` blurs the live desktop (still dimmed by `BackgroundDim`, set it to 0 for blur only). Also in the tray menu |

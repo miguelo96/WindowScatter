@@ -16,8 +16,20 @@ namespace WindowScatter
         /// <summary>Hot corner does nothing while a fullscreen app (game, video) is in front.</summary>
         public bool DisableHotCornerInFullscreen { get; set; } = true;
 
-        /// <summary>Duration of the scatter/return animation, in seconds.</summary>
+        /// <summary>Duration of the scatter animation, in seconds.</summary>
         public double AnimationSpeed { get; set; } = 0.25;
+
+        /// <summary>Duration of the return animation, in seconds; null = same as <see cref="AnimationSpeed"/>.</summary>
+        public double? ReturnAnimationSpeed { get; set; }
+
+        [JsonIgnore]
+        public double ReturnDuration => ReturnAnimationSpeed ?? AnimationSpeed;
+
+        /// <summary>
+        /// Color of the selection ring and its glow: a name ("White", "DodgerBlue"),
+        /// "#RRGGBB" / "#AARRGGBB", or "Accent" for the Windows accent color.
+        /// </summary>
+        public string HighlightColor { get; set; } = "White";
 
         /// <summary>How much the desktop is darkened behind the thumbnails (0 = none, 1 = black).</summary>
         public double BackgroundDim { get; set; } = 0.35;
@@ -155,9 +167,51 @@ namespace WindowScatter
             BackgroundStyle = string.Equals(BackgroundStyle?.Trim(), "Blur", StringComparison.OrdinalIgnoreCase) ? "Blur" : "Dim";
             if (double.IsNaN(AnimationSpeed)) AnimationSpeed = 0.25;
             AnimationSpeed = Math.Clamp(AnimationSpeed, 0.0, 3.0);
+            if (ReturnAnimationSpeed is double r)
+                ReturnAnimationSpeed = double.IsNaN(r) ? null : Math.Clamp(r, 0.0, 3.0);
+            if (string.IsNullOrWhiteSpace(HighlightColor) || ParseColor(HighlightColor) == null)
+            {
+                Log.Info($"Invalid HighlightColor '{HighlightColor}', using White");
+                HighlightColor = "White";
+            }
             if (double.IsNaN(BackgroundDim)) BackgroundDim = 0.35;
             BackgroundDim = Math.Clamp(BackgroundDim, 0.0, 1.0);
             return this;
+        }
+
+        /// <summary>The selection ring color (resolves "Accent" to the current accent color).</summary>
+        public System.Windows.Media.Color ResolveHighlightColor() =>
+            ParseColor(HighlightColor) ?? System.Windows.Media.Colors.White;
+
+        private static System.Windows.Media.Color? ParseColor(string text)
+        {
+            text = text.Trim();
+            if (string.Equals(text, "Accent", StringComparison.OrdinalIgnoreCase))
+                return GetAccentColor();
+            try
+            {
+                return (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(text);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The Windows accent color (Settings > Personalization > Colors).</summary>
+        private static System.Windows.Media.Color GetAccentColor()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM");
+                if (key?.GetValue("AccentColor") is int abgr)
+                {
+                    uint v = unchecked((uint)abgr);
+                    return System.Windows.Media.Color.FromRgb((byte)(v & 0xFF), (byte)((v >> 8) & 0xFF), (byte)((v >> 16) & 0xFF));
+                }
+            }
+            catch { }
+            return System.Windows.Media.Color.FromRgb(0x0A, 0x84, 0xFF);
         }
 
         public void Save()
