@@ -14,6 +14,8 @@ namespace WindowScatter
         private readonly Icon image;
         private readonly Forms.ToolStripMenuItem scatterItem;
         private readonly Forms.ToolStripMenuItem titlesItem;
+        private readonly Forms.ToolStripMenuItem dimItem;
+        private readonly Forms.ToolStripMenuItem blurItem;
         private readonly Forms.ToolStripMenuItem startupItem;
         private readonly Forms.ToolStripMenuItem cornerMenu;
         private readonly Action<Action<AppSettings>> updateSettings;
@@ -38,6 +40,13 @@ namespace WindowScatter
             cornerMenu.DropDownItems.Add(CornerItem("Bottom left", "BottomLeft"));
             cornerMenu.DropDownItems.Add(CornerItem("Bottom right", "BottomRight"));
             menu.Items.Add(cornerMenu);
+
+            var backgroundMenu = new Forms.ToolStripMenuItem("Background");
+            dimItem = new Forms.ToolStripMenuItem("Dim", null, (_, _) => updateSettings(s => s.BackgroundStyle = "Dim"));
+            blurItem = new Forms.ToolStripMenuItem("Blur", null, (_, _) => updateSettings(s => s.BackgroundStyle = "Blur"));
+            backgroundMenu.DropDownItems.Add(dimItem);
+            backgroundMenu.DropDownItems.Add(blurItem);
+            menu.Items.Add(backgroundMenu);
 
             titlesItem = new Forms.ToolStripMenuItem("Show window titles");
             titlesItem.Click += (_, _) => updateSettings(s => s.ShowWindowTitles = !s.ShowWindowTitles);
@@ -80,6 +89,8 @@ namespace WindowScatter
             scatterItem.ShortcutKeyDisplayString = hotkeyText;
             scatterItem.ShowShortcutKeys = true;
             titlesItem.Checked = settings.ShowWindowTitles;
+            dimItem.Checked = !settings.BlurBackground;
+            blurItem.Checked = settings.BlurBackground;
             startupItem.Checked = settings.RunOnStartup;
             foreach (var item in cornerMenu.DropDownItems)
             {

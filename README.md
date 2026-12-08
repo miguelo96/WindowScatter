@@ -16,6 +16,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Live updates while open**: a window that opens while the overview is up pops in near where it opened, with the thumbnails around it nudged aside to make room (everything is re-laid out only when there's no room left); windows that close disappear from the overview
 - **Taskbar stays usable**: the taskbar sits above the overview (an auto-hiding one still slides in); switching to a window from the taskbar or with Alt+Tab closes the overview and goes there
 - **Live wallpapers keep playing**: Wallpaper Engine and Lively pause while a window is maximized; the overview keeps them animating behind the thumbnails
+- **Dim or blur**: the desktop behind the thumbnails is either darkened or blurred (live, so animated wallpapers keep moving under the blur)
 - **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
@@ -85,6 +86,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "AnimationSpeed": 0.25,
   "BackgroundDim": 0.35,
   "ShowWindowTitles": true,
+  "BackgroundStyle": "Dim",
   "KeepWallpaperAnimating": true,
   "RunOnStartup": false
 }
@@ -100,6 +102,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `AnimationSpeed` | double | `0.25` | Duration of the scatter/return animation in seconds (0 to 3) |
 | `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
+| `BackgroundStyle` | string | `"Dim"` | `"Dim"` darkens the desktop behind the thumbnails; `"Blur"` blurs the live desktop (still dimmed by `BackgroundDim`, set it to 0 for blur only). Also in the tray menu |
 | `KeepWallpaperAnimating` | bool | `true` | With Wallpaper Engine or Lively running, keep the wallpaper animating behind the overview even if a maximized window would normally pause it (the windows' maximized flag is cleared while the overview is open and put back when it closes; their size and position don't change) |
 | `RunOnStartup` | bool | `false` | Launch at logon (HKCU Run key); also in the tray menu |
 
@@ -146,6 +149,7 @@ WindowScatter/
 ├── MainWindow.xaml / .cs          # The overlay: open/close state machine, input, selection, filter
 ├── OverlayChromeWindow.cs         # Click-through window above the overlay for titles, selection, filter box
 ├── ThumbnailManager.cs            # DWM thumbnail registration + their WPF hit targets and labels
+├── BackdropWindow.cs             # live desktop under the overlay, for the blurred background
 ├── WallpaperKeeper.cs            # keeps live wallpapers animating under the overview
 ├── WindowWatcher.cs              # WinEvent hooks: windows opened/closed while the overlay is up
 ├── WindowAnimationManager.cs      # vsync-paced animation thread (DwmFlush, refresh-counted clock) and idle keep-alive

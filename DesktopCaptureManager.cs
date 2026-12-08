@@ -40,6 +40,18 @@ namespace WindowScatter
                 return false;
             }
 
+            // Source coordinates are relative to the desktop window, which starts at
+            // the virtual screen's top-left: on a monitor left of or above the primary,
+            // absolute coordinates picked the wrong part of the desktop.
+            if (GetWindowRect(desktop, out RECT origin))
+                monitorRect = new RECT
+                {
+                    Left = monitor.Left - origin.Left,
+                    Top = monitor.Top - origin.Top,
+                    Right = monitor.Right - origin.Left,
+                    Bottom = monitor.Bottom - origin.Top,
+                };
+
             thumbnail = handle;
             SetOpacity(255);
             return true;

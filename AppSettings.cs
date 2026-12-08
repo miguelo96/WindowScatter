@@ -24,6 +24,12 @@ namespace WindowScatter
 
         public bool ShowWindowTitles { get; set; } = true;
 
+        /// <summary>"Dim" darkens the desktop behind the thumbnails, "Blur" blurs it (and dims by BackgroundDim).</summary>
+        public string BackgroundStyle { get; set; } = "Dim";
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool BlurBackground => BackgroundStyle == "Blur";
+
         /// <summary>
         /// Keep a live wallpaper (Wallpaper Engine, Lively) animating behind the overview
         /// even when a maximized window would normally pause it.
@@ -128,7 +134,9 @@ namespace WindowScatter
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(fs);
-            return reader.ReadToEnd();
+            // JSON forbids leading zeros ("HotCornerDelay": 000 made the whole file
+            // invalid); drop them from number values instead of rejecting the file.
+            return System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd(), @"(?<=[:\[,]\s*-?)0+(?=\d)", "");
         }
 
         /// <summary>Clamps out-of-range values instead of letting them break the app.</summary>
@@ -144,6 +152,7 @@ namespace WindowScatter
             HotCornerPosition = corner ?? "TopLeft";
 
             HotCornerDelay = Math.Clamp(HotCornerDelay, 0, 10000);
+            BackgroundStyle = string.Equals(BackgroundStyle?.Trim(), "Blur", StringComparison.OrdinalIgnoreCase) ? "Blur" : "Dim";
             if (double.IsNaN(AnimationSpeed)) AnimationSpeed = 0.25;
             AnimationSpeed = Math.Clamp(AnimationSpeed, 0.0, 3.0);
             if (double.IsNaN(BackgroundDim)) BackgroundDim = 0.35;

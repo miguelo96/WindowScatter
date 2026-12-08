@@ -213,6 +213,62 @@ namespace WindowScatter
         [DllImport("user32.dll")]
         internal static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
+        // Blur behind the overlay (undocumented but long-stable accent policy, as used
+        // by the shell's own acrylic surfaces).
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ACCENT_POLICY
+        {
+            public int AccentState;
+            public int AccentFlags;
+            public uint GradientColor; // AABBGGRR
+            public int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct WINDOWCOMPOSITIONATTRIBDATA
+        {
+            public int Attrib;
+            public IntPtr pvData;
+            public int cbData;
+        }
+
+        [DllImport("user32.dll")]
+        internal static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
+
+        internal const int WCA_ACCENT_POLICY = 19;
+        internal const int ACCENT_DISABLED = 0;
+        internal const int ACCENT_ENABLE_BLURBEHIND = 3;
+        internal const int ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct MARGINS { public int Left, Right, Top, Bottom; }
+
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+
+        [DllImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")]
+        internal static extern int DwmSetWindowAttributeInt(IntPtr hwnd, int attr, ref int value, int size);
+
+        internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        internal const int DWMWCP_DONOTROUND = 1;
+
+        internal static void SetAccent(IntPtr hwnd, int state, uint gradient = 0)
+        {
+            var accent = new ACCENT_POLICY { AccentState = state, GradientColor = gradient };
+            int size = Marshal.SizeOf<ACCENT_POLICY>();
+            IntPtr p = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(accent, p, false);
+                var data = new WINDOWCOMPOSITIONATTRIBDATA { Attrib = WCA_ACCENT_POLICY, pvData = p, cbData = size };
+                SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(p);
+            }
+        }
+
         internal const uint GA_ROOT = 2;
         internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
         internal const uint EVENT_OBJECT_DESTROY = 0x8001;

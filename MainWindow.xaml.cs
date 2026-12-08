@@ -41,6 +41,9 @@ namespace WindowScatter
         private readonly OverlayChromeWindow chrome = new OverlayChromeWindow();
         private readonly WindowWatcher watcher;
         private readonly WallpaperKeeper wallpaperKeeper = new WallpaperKeeper();
+        private readonly BackdropWindow backdrop = new BackdropWindow();
+        private bool blurActive; // blur-behind on, over the live desktop backdrop
+        private byte desktopRestTarget; // desktop layer opacity once the scatter has finished
         private bool decorationsHidden;
         private WindowThumb? selectOnLand;
         private ThumbnailManager thumbs = null!;
@@ -90,8 +93,13 @@ namespace WindowScatter
 
             ScatterCanvas.MouseDown += ScatterCanvas_MouseDown;
             KeyDown += MainWindow_KeyDown;
-            // Clicking the overlay raises it over the taskbar again.
-            Activated += (_, _) => { if (state != OverlayState.Hidden) RaiseTaskbars(); };
+            // Clicking the overlay raises it over the taskbar again (and away from the backdrop).
+            Activated += (_, _) =>
+            {
+                if (state == OverlayState.Hidden) return;
+                backdrop.KeepUnder(hwnd);
+                RaiseTaskbars();
+            };
 
             SystemEvents.DisplaySettingsChanged += OnDisplayOrSessionChanged;
             SystemEvents.SessionSwitch += OnDisplayOrSessionChanged;
@@ -120,6 +128,10 @@ namespace WindowScatter
             thumbs = new ThumbnailManager(hwnd, ScatterCanvas, chrome.Surface);
             thumbs.ThumbClicked += OnThumbClicked;
             thumbs.ThumbHovered += OnThumbHovered;
+
+            backdrop.Initialize();
+            int corner = DWMWCP_DONOTROUND;
+            DwmSetWindowAttributeInt(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
 
             new WindowInteropHelper(chrome).EnsureHandle();
             chrome.AttachTo(hwnd);
@@ -243,15 +255,39 @@ namespace WindowScatter
                 if (!IsVisible) Show();
                 SetWindowPos(hwnd, HWND_TOPMOST, -32000, -32000, monitor.Width, heightPx, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
+                // Background. The overlay's own sharp desktop layer starts fully opaque
+                // (looking exactly like the real desktop) and fades during the scatter:
+                // down to the dim level over black, or all the way out to reveal the
+                // blurred (and dimmed) desktop underneath.
+                BackgroundImage.Effect = null;
+                SetBlur(false);
                 if (desktop.Capture(hwnd, monitor))
                 {
                     wallpaper.Clear();
-                    DimOverlay.Opacity = 0;
+                    if (settings.BlurBackground && backdrop.ShowUnder(hwnd, monitor, dpiScale))
+                    {
+                        SetBlur(true);
+                        DimOverlay.Opacity = settings.BackgroundDim;
+                        desktopRestTarget = 0;
+                    }
+                    else
+                    {
+                        DimOverlay.Opacity = 0;
+                        desktopRestTarget = DimTargetOpacity();
+                    }
                 }
                 else
                 {
                     wallpaper.Apply(monitor.Width / dpiScale, heightPx / dpiScale, monitor.Width);
+                    if (settings.BlurBackground)
+                        BackgroundImage.Effect = new System.Windows.Media.Effects.BlurEffect
+                        {
+                            Radius = 40,
+                            KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
+                            RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance,
+                        };
                     DimOverlay.Opacity = settings.BackgroundDim;
+                    desktopRestTarget = 0;
                     // Let WPF render the wallpaper before the window comes on screen.
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
                     if (state != OverlayState.Opening) return; // hidden meanwhile (display change, lock)
@@ -276,6 +312,7 @@ namespace WindowScatter
                 ForceForegroundWindow(hwnd);
                 Activate();
                 Focus();
+                backdrop.KeepUnder(hwnd);
                 RaiseTaskbars();
 
                 keyboardHook.CaptureOverlayKeys = true;
@@ -286,7 +323,7 @@ namespace WindowScatter
 
                 SelectClosestTo(cursor.X - monitor.Left, cursor.Y - monitor.Top, useSlots: true);
 
-                byte dimTarget = DimTargetOpacity();
+                byte dimTarget = desktopRestTarget;
                 var snapshot = thumbs.Snapshot();
                 var pulseTarget = snapshot.Length > 0 ? snapshot[^1] : null;
                 scatterStarted = true;
@@ -396,6 +433,7 @@ namespace WindowScatter
                 }
 
                 var newLayouts = new List<WindowLayout>();
+                bool anyMoved = false;
                 if (!reflow)
                 {
                     for (int i = 0; i < fresh.Count; i++)
@@ -410,6 +448,7 @@ namespace WindowScatter
                         bool moved = Math.Abs(r.X - t.Slot.X) > 0.5 || Math.Abs(r.Y - t.Slot.Y) > 0.5 || Math.Abs(r.W - t.Slot.W) > 0.5;
                         t.Slot = r;
                         if (!moved) continue;
+                        anyMoved = true;
                         // Its title, ring and hit target follow once it has moved.
                         thumbs.HideLabel(t);
                         t.ClickTarget.IsHitTestVisible = false;
@@ -443,7 +482,7 @@ namespace WindowScatter
                     thumbs.HideLabel(t);
                     added.Add(t);
                 }
-                if (added.Count == 0 && !reflow)
+                if (added.Count == 0 && !reflow && !anyMoved)
                 {
                     thumbs.SetInteractive(true);
                     thumbs.SetSelected(selected);
@@ -470,6 +509,7 @@ namespace WindowScatter
                 {
                     SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     ForceForegroundWindow(hwnd);
+                    backdrop.KeepUnder(hwnd);
                     RaiseTaskbars();
                 }
 
@@ -632,6 +672,7 @@ namespace WindowScatter
 
             Hide();
             chrome.HideChrome();
+            backdrop.HideBackdrop();
 
             thumbs?.Clear();
             wallpaperKeeper.Restore();
@@ -655,8 +696,9 @@ namespace WindowScatter
         {
             if (desktop.IsActive)
             {
+                // Off by one either way; at 0 (blur fully revealed) go up instead of down.
                 byte o = desktopOpacity;
-                desktop.SetOpacity(toggle && o > 0 ? (byte)(o - 1) : o);
+                desktop.SetOpacity(!toggle ? o : o > 0 ? (byte)(o - 1) : (byte)1);
             }
             else if (fallback != null)
             {
@@ -666,6 +708,25 @@ namespace WindowScatter
         }
 
         private byte DimTargetOpacity() => (byte)Math.Round(255 * (1 - settings.BackgroundDim));
+
+        /// <summary>
+        /// Blur-behind on the overlay: its transparent background shows a blurred
+        /// copy of what's directly under it (the backdrop's live desktop). Needs a
+        /// transparent WPF background and the DWM frame extended over the whole
+        /// client area so DWM uses its per-pixel alpha.
+        /// </summary>
+        private void SetBlur(bool on)
+        {
+            if (on == blurActive) return;
+            blurActive = on;
+            var source = HwndSource.FromHwnd(hwnd);
+            if (source?.CompositionTarget != null)
+                source.CompositionTarget.BackgroundColor = on ? Colors.Transparent : Colors.Black;
+            Background = on ? Brushes.Transparent : Brushes.Black;
+            var margins = on ? new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 } : new MARGINS();
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+            SetAccent(hwnd, on ? ACCENT_ENABLE_BLURBEHIND : ACCENT_DISABLED);
+        }
 
         private void SetDesktopOpacity(byte value)
         {
@@ -716,6 +777,7 @@ namespace WindowScatter
             tray.Dispose();
             boost.Exit();
             chrome.Close();
+            backdrop.Close();
             Close();
         }
 
