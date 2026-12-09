@@ -74,7 +74,7 @@ dotnet test tests/WindowScatter.Tests
 
 Or open `WindowScatter.slnx` in Visual Studio 2026 and hit Run.
 
-To make the release zips and the winget manifests: `./scripts/publish.ps1` (version from the csproj, or `-Version 3.2.0`). The zips land in `artifacts/`, the manifests in `packaging/winget/`.
+To make the release zips and the winget manifests: `./scripts/publish.ps1` (version from the csproj, or `-Version 4.0.0`). The zips land in `artifacts/`, the manifests in `packaging/winget/`.
 
 ### Run
 
