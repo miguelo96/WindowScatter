@@ -155,4 +155,34 @@ public class LayoutTests
     private static bool Overlaps(ThumbRect a, ThumbRect b) =>
         a.X < b.X + b.W - 0.5 && b.X < a.X + a.W - 0.5 &&
         a.Y < b.Y + b.H - 0.5 && b.Y < a.Y + a.H - 0.5;
+
+    [Theory]
+    [InlineData(30, 1)]
+    [InlineData(30, 2)]
+    [InlineData(12, 3)]
+    public void Closing_all_but_two_lets_them_grow(int n, int seed)
+    {
+        var windows = Windows(n, seed);
+        var layouts = WindowLayoutCalculator.Calculate(windows, Area, 1.0, true);
+        var kept = new[] { layouts[0], layouts[n / 2] }
+            .Select(l => (l.Window, new ThumbRect(l.X, l.Y, l.Width, l.Height))).ToList();
+
+        var grown = WindowLayoutCalculator.Regrow(kept, Area, 1.0, true);
+
+        Assert.NotNull(grown);
+        for (int i = 0; i < 2; i++)
+        {
+            var before = kept[i].Item2;
+            var after = grown![i];
+            Assert.True(after.W * after.H > 3 * before.W * before.H, $"thumbnail {i} only went from {before.W:0}x{before.H:0} to {after.W:0}x{after.H:0}");
+            Assert.Equal(before.W / before.H, after.W / after.H, 2); // same shape
+            Assert.True(after.X >= Area.X && after.Y >= Area.Y && after.X + after.W <= Area.X + Area.W && after.Y + after.H + Label <= Area.Y + Area.H);
+        }
+        var (a, b) = (grown![0], grown[1]);
+        bool apart = a.X + a.W <= b.X || b.X + b.W <= a.X || a.Y + a.H + Label <= b.Y || b.Y + b.H + Label <= a.Y;
+        Assert.True(apart, "the two thumbnails overlap");
+        // Same arrangement: whichever was further left still is (unless they were stacked).
+        if (Math.Abs(kept[0].Item2.CenterX - kept[1].Item2.CenterX) > 100)
+            Assert.Equal(kept[0].Item2.CenterX < kept[1].Item2.CenterX, a.CenterX < b.CenterX);
+    }
 }

@@ -488,7 +488,7 @@ namespace WindowScatter
                     .ToList(); // top of the Z-order first
                 if (fresh.Count == 0)
                 {
-                    if (removed) RestartIdle();
+                    if (removed) FillFreedSpace();
                     return;
                 }
 
@@ -661,6 +661,41 @@ namespace WindowScatter
             {
                 Log.Error("Raising taskbar", ex);
             }
+        }
+
+        /// <summary>
+        /// Windows closed and nothing new opened: the rest move and grow into the
+        /// space they left, keeping their arrangement.
+        /// </summary>
+        private void FillFreedSpace()
+        {
+            var current = thumbs.Thumbs.ToList();
+            var rects = WindowLayoutCalculator.Regrow(current.Select(t => (t.Window, t.Slot)).ToList(),
+                monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
+            bool anyMoved = false;
+            if (rects != null)
+            {
+                for (int i = 0; i < current.Count; i++)
+                {
+                    var t = current[i];
+                    var r = rects[i];
+                    bool moved = Math.Abs(r.X - t.Slot.X) > 0.5 || Math.Abs(r.Y - t.Slot.Y) > 0.5 || Math.Abs(r.W - t.Slot.W) > 0.5;
+                    t.Slot = r;
+                    if (!moved) continue;
+                    anyMoved = true;
+                    // Its title, ring and hit target follow once it has moved.
+                    thumbs.HideLabel(t);
+                    t.ClickTarget.IsHitTestVisible = false;
+                    if (ReferenceEquals(t, selected)) thumbs.SetSelected(null);
+                }
+            }
+            if (!anyMoved)
+            {
+                RestartIdle();
+                return;
+            }
+            animation.Animate(thumbs.Snapshot(), t => t.Slot, Math.Max(0.28, settings.AnimationSpeed), refreshPeriodMs,
+                null, OnSyncAnimationComplete, "fill");
         }
 
         /// <summary>The keep-alive pulses one thumbnail; make sure it's still a live one.</summary>
