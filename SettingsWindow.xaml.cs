@@ -11,11 +11,17 @@ namespace WindowScatter
     /// Every setting in one window (opened from the tray). Edits apply on Save,
     /// through the same path as the tray menu, so settings.json stays the source
     /// of truth and can still be edited by hand.
+    ///
+    /// Only the fields changed in the window are written: the sliders cover a
+    /// narrower range than settings.json allows and snap to steps, so writing every
+    /// field would quietly change hand-edited values (a 3000 ms delay, a 0.33 s
+    /// animation) and undo edits made to the file while the window was open.
     /// </summary>
     public partial class SettingsWindow : Window
     {
         private readonly Action<Action<AppSettings>> apply;
         private bool loaded;
+        private Form shown = null!; // the form as it was loaded (or last applied)
 
         internal SettingsWindow(AppSettings current, Action<Action<AppSettings>> apply)
         {
@@ -23,6 +29,7 @@ namespace WindowScatter
             InitializeComponent();
             Icon = AppIcon.WindowIcon(); // same picture as the tray icon, in the title bar and taskbar
             Load(current);
+            shown = ReadForm();
             loaded = true;
             UpdateLabels();
             UpdateColor();
@@ -87,55 +94,65 @@ namespace WindowScatter
 
         private void Apply_Click(object sender, RoutedEventArgs e) => ApplyChanges();
 
-        /// <summary>Writes the form to the settings (live, like the tray menu). False if something is invalid.</summary>
+        /// <summary>What the window's controls say, in settings terms.</summary>
+        private sealed record Form(
+            string Hotkey, string AppHotkey, bool HotCorner, string Corner, int Delay, bool Fullscreen,
+            bool Blur, double Dim, double BlurStrength, string Color, bool Glow, bool Rounded, double Radius,
+            bool Titles, bool Center, double Speed, double? ReturnSpeed, bool Wallpaper, bool Updates, bool Startup);
+
+        private Form ReadForm() => new(
+            HotkeyBox.Text.Trim(),
+            AppHotkeyBox.Text.Trim(),
+            HotCornerBox.IsChecked == true,
+            (CornerBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "TopLeft",
+            (int)DelaySlider.Value,
+            FullscreenBox.IsChecked == true,
+            BlurRadio.IsChecked == true,
+            Math.Round(DimSlider.Value, 2),
+            Math.Round(BlurSlider.Value, 2),
+            SelectedColor,
+            GlowBox.IsChecked == true,
+            RoundedBox.IsChecked == true,
+            Math.Round(RadiusSlider.Value),
+            TitlesBox.IsChecked == true,
+            CenterBox.IsChecked == true,
+            Math.Round(SpeedSlider.Value, 2),
+            SameReturnBox.IsChecked == true ? null : Math.Round(ReturnSlider.Value, 2),
+            WallpaperBox.IsChecked == true,
+            UpdatesBox.IsChecked == true,
+            StartupBox.IsChecked == true);
+
+        /// <summary>Writes what was changed in the window to the settings (live, like the tray menu). False if something is invalid.</summary>
         private bool ApplyChanges()
         {
             if (!Validate()) return false;
 
-            string hotkey = HotkeyBox.Text.Trim();
-            string appHotkey = AppHotkeyBox.Text.Trim();
-            string corner = (CornerBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "TopLeft";
-            bool hotCorner = HotCornerBox.IsChecked == true;
-            int delay = (int)DelaySlider.Value;
-            bool fullscreen = FullscreenBox.IsChecked == true;
-            bool blur = BlurRadio.IsChecked == true;
-            double dim = Math.Round(DimSlider.Value, 2);
-            double blurStrength = Math.Round(BlurSlider.Value, 2);
-            string color = SelectedColor;
-            bool glow = GlowBox.IsChecked == true;
-            bool rounded = RoundedBox.IsChecked == true;
-            double radius = Math.Round(RadiusSlider.Value);
-            bool titles = TitlesBox.IsChecked == true;
-            bool center = CenterBox.IsChecked == true;
-            double speed = Math.Round(SpeedSlider.Value, 2);
-            double? returnSpeed = SameReturnBox.IsChecked == true ? null : Math.Round(ReturnSlider.Value, 2);
-            bool wallpaper = WallpaperBox.IsChecked == true;
-            bool updates = UpdatesBox.IsChecked == true;
-            bool startup = StartupBox.IsChecked == true;
-
+            var was = shown;
+            var f = ReadForm();
             apply(s =>
             {
-                s.Hotkey = hotkey;
-                s.AppWindowsHotkey = appHotkey;
-                s.EnableHotCorners = hotCorner;
-                s.HotCornerPosition = corner;
-                s.HotCornerDelay = delay;
-                s.DisableHotCornerInFullscreen = fullscreen;
-                s.BackgroundStyle = blur ? "Blur" : "Dim";
-                s.BackgroundDim = dim;
-                s.BlurStrength = blurStrength;
-                s.HighlightColor = color;
-                s.HighlightGlow = glow;
-                s.RoundedCorners = rounded;
-                s.CornerRadius = radius;
-                s.ShowWindowTitles = titles;
-                s.CenterActiveWindow = center;
-                s.AnimationSpeed = speed;
-                s.ReturnAnimationSpeed = returnSpeed;
-                s.KeepWallpaperAnimating = wallpaper;
-                s.CheckForUpdates = updates;
-                s.RunOnStartup = startup;
+                if (f.Hotkey != was.Hotkey) s.Hotkey = f.Hotkey;
+                if (f.AppHotkey != was.AppHotkey) s.AppWindowsHotkey = f.AppHotkey;
+                if (f.HotCorner != was.HotCorner) s.EnableHotCorners = f.HotCorner;
+                if (f.Corner != was.Corner) s.HotCornerPosition = f.Corner;
+                if (f.Delay != was.Delay) s.HotCornerDelay = f.Delay;
+                if (f.Fullscreen != was.Fullscreen) s.DisableHotCornerInFullscreen = f.Fullscreen;
+                if (f.Blur != was.Blur) s.BackgroundStyle = f.Blur ? "Blur" : "Dim";
+                if (f.Dim != was.Dim) s.BackgroundDim = f.Dim;
+                if (f.BlurStrength != was.BlurStrength) s.BlurStrength = f.BlurStrength;
+                if (f.Color != was.Color) s.HighlightColor = f.Color;
+                if (f.Glow != was.Glow) s.HighlightGlow = f.Glow;
+                if (f.Rounded != was.Rounded) s.RoundedCorners = f.Rounded;
+                if (f.Radius != was.Radius) s.CornerRadius = f.Radius;
+                if (f.Titles != was.Titles) s.ShowWindowTitles = f.Titles;
+                if (f.Center != was.Center) s.CenterActiveWindow = f.Center;
+                if (f.Speed != was.Speed) s.AnimationSpeed = f.Speed;
+                if (f.ReturnSpeed != was.ReturnSpeed) s.ReturnAnimationSpeed = f.ReturnSpeed;
+                if (f.Wallpaper != was.Wallpaper) s.KeepWallpaperAnimating = f.Wallpaper;
+                if (f.Updates != was.Updates) s.CheckForUpdates = f.Updates;
+                if (f.Startup != was.Startup) s.RunOnStartup = f.Startup;
             });
+            shown = f; // Apply, then more edits: only those go out next time
             return true;
         }
 
