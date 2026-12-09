@@ -30,7 +30,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu), and the glow can be turned off
 - **Tray icon**: click to open the overview; menu for settings, hot corner, background, highlight color, titles, run-on-startup, settings file and log
 - **Update notifications**: the tray tells you when a new release is out (once a day check, can be turned off)
-- **Settings window**: every option in one place (tray menu > Settings...); `settings.json` still works too
+- **Settings window**: every option in one place (tray menu > Settings...), with Apply to try changes without closing it; `settings.json` still works too
 - **Command line**: `--toggle`, `--settings` and `--quit`, for mouse buttons, Stream Deck, AutoHotkey, etc.
 
 ---
