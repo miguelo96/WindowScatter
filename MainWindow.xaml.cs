@@ -102,6 +102,7 @@ namespace WindowScatter
 
             tray = new TrayIcon(
                 onScatter: () => Dispatcher.BeginInvoke(new Action(() => Toggle())),
+                onSettings: () => Dispatcher.BeginInvoke(new Action(ShowSettings)),
                 updateSettings: UpdateSettings,
                 onExit: () => Application.Current.Shutdown());
 
@@ -182,6 +183,22 @@ namespace WindowScatter
                     settings.ApplyRunOnStartup();
                 ApplySettings();
             }));
+        }
+
+        private SettingsWindow? settingsWindow;
+
+        public void ShowSettings()
+        {
+            if (settingsWindow == null)
+            {
+                settingsWindow = new SettingsWindow(settings, UpdateSettings);
+                settingsWindow.Closed += (_, _) => settingsWindow = null;
+                settingsWindow.Show();
+            }
+            if (settingsWindow.WindowState == WindowState.Minimized) settingsWindow.WindowState = WindowState.Normal;
+            settingsWindow.Activate();
+            // From the tray or --settings the app isn't in front, so a plain Activate is refused.
+            ForceForegroundWindow(new WindowInteropHelper(settingsWindow).Handle);
         }
 
         /// <summary>Edits to settings.json take effect immediately, no restart needed.</summary>
@@ -821,6 +838,7 @@ namespace WindowScatter
             keyboardHook.Dispose();
             tray.Dispose();
             boost.Exit();
+            settingsWindow?.Close();
             chrome.Close();
             backdrop.Close();
             Close();

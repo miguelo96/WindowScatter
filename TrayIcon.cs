@@ -25,7 +25,7 @@ namespace WindowScatter
         private readonly Forms.ToolStripMenuItem cornerMenu;
         private readonly Action<Action<AppSettings>> updateSettings;
 
-        public TrayIcon(Action onScatter, Action<Action<AppSettings>> updateSettings, Action onExit)
+        public TrayIcon(Action onScatter, Action onSettings, Action<Action<AppSettings>> updateSettings, Action onExit)
         {
             this.updateSettings = updateSettings;
             image = CreateIcon();
@@ -74,6 +74,7 @@ namespace WindowScatter
             menu.Items.Add(startupItem);
 
             menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add(new Forms.ToolStripMenuItem("Settings...", null, (_, _) => onSettings()));
             menu.Items.Add(new Forms.ToolStripMenuItem("Open settings file", null, (_, _) => OpenFile(AppSettings.SettingsPath)));
             menu.Items.Add(new Forms.ToolStripMenuItem("Open log", null, (_, _) => OpenFile(Log.FilePath)));
             menu.Items.Add(new Forms.ToolStripSeparator());

@@ -212,6 +212,8 @@ namespace WindowScatter
         public System.Windows.Media.Color ResolveHighlightColor() =>
             ParseColor(HighlightColor) ?? System.Windows.Media.Colors.White;
 
+        internal static bool IsValidColor(string? text) => !string.IsNullOrWhiteSpace(text) && ParseColor(text) != null;
+
         private static System.Windows.Media.Color? ParseColor(string text)
         {
             text = text.Trim();

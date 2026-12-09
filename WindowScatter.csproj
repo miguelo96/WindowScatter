@@ -17,8 +17,9 @@
     <Description>Exposé-style window overview for Windows</Description>
     <!-- DPI awareness is declared in app.manifest on purpose: this is a WPF app,
          WinForms is only used for the tray icon. -->
-    <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
+    <NoWarn>$(NoWarn);WFAC010;WFO0003;WPF0001</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- WPF0001: the Fluent (Windows 11) theme used by the settings window is still marked experimental. -->
     <!-- Unused private members etc. (.editorconfig) fail the build in CI too. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
