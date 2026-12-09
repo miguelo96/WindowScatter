@@ -141,6 +141,7 @@ namespace WindowScatter
             thumbs = new ThumbnailManager(hwnd, ScatterCanvas, chrome.Surface);
             thumbs.ThumbClicked += OnThumbClicked;
             thumbs.ThumbHovered += OnThumbHovered;
+            thumbs.CloseClicked += CloseWindow;
 
             backdrop.Initialize();
             int corner = DWMWCP_DONOTROUND;

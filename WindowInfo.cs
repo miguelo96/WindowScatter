@@ -72,6 +72,8 @@ namespace WindowScatter
         public Border ClickTarget = null!;
         public Border Highlight = null!;
         public Border Label = null!;
+        public Border CloseButton = null!; // the visible × (chrome window)
+        public Border CloseTarget = null!; // its click target (overlay)
         public Image LabelIcon = null!;
     }
 

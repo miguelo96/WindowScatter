@@ -20,7 +20,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
-- **Close windows from the overview**: middle-click a thumbnail (or press Delete). If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
+- **Close windows from the overview**: click the × on the hovered thumbnail, middle-click it, or press Delete. If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
 - **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner. Flick into the corner again while the overview is up to go back to the window you started from
 - **Configurable hotkey** (default `Win+W`); press it again to close the overview
 - **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows
@@ -140,7 +140,7 @@ Letters, digits, `F1`-`F24`, `Space`, `Tab`, arrows, `Home`/`End`/`PageUp`/`Page
 | Input | Action |
 |---|---|
 | Click a thumbnail | Switch to that window |
-| Middle-click a thumbnail / `Delete` | Close that window |
+| × on a thumbnail / middle-click / `Delete` | Close that window |
 | Click the background | Dismiss |
 | Type letters/digits | Filter by title or process name |
 | `Backspace` | Edit the filter |

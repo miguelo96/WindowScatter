@@ -22,6 +22,8 @@ namespace WindowScatter
     {
         private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 24, 24, 26));
         private static readonly Brush DimmedLabelBackground = new SolidColorBrush(Color.FromArgb(110, 24, 24, 26));
+        private static readonly Brush CloseBackground = new SolidColorBrush(Color.FromArgb(235, 40, 40, 44));
+        private static readonly Brush CloseBorder = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
 
         private readonly IntPtr ownerHwnd;
         private readonly Canvas hitCanvas;
@@ -31,9 +33,12 @@ namespace WindowScatter
         private Color highlightColor = Colors.White;
         private Brush highlightBrush = Brushes.White;
         private bool showTitles = true;
+        private bool interactive;
+        private const double CloseSize = 24;
 
         public event Action<WindowThumb, MouseButton>? ThumbClicked;
         public event Action<WindowThumb>? ThumbHovered;
+        public event Action<WindowThumb>? CloseClicked;
 
         public IReadOnlyList<WindowThumb> Thumbs => thumbs;
 
@@ -44,6 +49,8 @@ namespace WindowScatter
         {
             LabelBackground.Freeze();
             DimmedLabelBackground.Freeze();
+            CloseBackground.Freeze();
+            CloseBorder.Freeze();
         }
 
         public ThumbnailManager(IntPtr ownerHwnd, Canvas hitCanvas, Canvas chromeCanvas)
@@ -158,6 +165,45 @@ namespace WindowScatter
             };
             chromeCanvas.Children.Add(thumb.Label);
 
+            // × in the top-right corner of the selected (= hovered) thumbnail.
+            thumb.CloseButton = new Border
+            {
+                Width = CloseSize,
+                Height = CloseSize,
+                CornerRadius = new CornerRadius(CloseSize / 2),
+                Background = CloseBackground,
+                BorderBrush = CloseBorder,
+                BorderThickness = new Thickness(1),
+                Opacity = 0,
+                Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 0, Opacity = 0.6, Color = Colors.Black },
+                Child = new TextBlock
+                {
+                    Text = "✕",
+                    Foreground = Brushes.White,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+            Panel.SetZIndex(thumb.CloseButton, 2);
+            chromeCanvas.Children.Add(thumb.CloseButton);
+
+            thumb.CloseTarget = new Border
+            {
+                Width = CloseSize,
+                Height = CloseSize,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                IsHitTestVisible = false,
+                ToolTip = "Close window",
+                Tag = thumb,
+            };
+            thumb.CloseTarget.MouseDown += CloseTarget_MouseDown;
+            thumb.CloseTarget.MouseEnter += ClickTarget_MouseEnter;
+            Panel.SetZIndex(thumb.CloseTarget, 1); // above every thumbnail's click target
+            hitCanvas.Children.Add(thumb.CloseTarget);
+
             PositionElements(thumb, thumb.Slot);
         }
 
@@ -201,6 +247,13 @@ namespace WindowScatter
             double labelW = Math.Min(thumb.Label.DesiredSize.Width, maxLabel);
             Canvas.SetLeft(thumb.Label, x + (w - labelW) / 2);
             Canvas.SetTop(thumb.Label, y + h + 8);
+
+            // Overlapping the corner, like macOS.
+            double cx = x + w - CloseSize * 0.75, cy = y - CloseSize * 0.25;
+            Canvas.SetLeft(thumb.CloseButton, cx);
+            Canvas.SetTop(thumb.CloseButton, cy);
+            Canvas.SetLeft(thumb.CloseTarget, cx);
+            Canvas.SetTop(thumb.CloseTarget, cy);
         }
 
         /// <summary>
@@ -231,6 +284,7 @@ namespace WindowScatter
         /// <summary>Enables or disables hit targets (off while animating).</summary>
         public void SetInteractive(bool interactive)
         {
+            this.interactive = interactive;
             foreach (var t in thumbs)
             {
                 if (interactive)
@@ -239,6 +293,7 @@ namespace WindowScatter
                     t.Label.Visibility = showTitles ? Visibility.Visible : Visibility.Collapsed;
                 }
                 t.ClickTarget.IsHitTestVisible = interactive;
+                t.CloseTarget.IsHitTestVisible = interactive && t.CloseButton.Opacity > 0;
             }
         }
 
@@ -249,6 +304,8 @@ namespace WindowScatter
                 bool on = ReferenceEquals(t, selected);
                 t.Highlight.Opacity = on ? 1 : 0;
                 Panel.SetZIndex(t.Label, on ? 1 : 0);
+                t.CloseButton.Opacity = on ? 1 : 0;
+                t.CloseTarget.IsHitTestVisible = on && interactive;
             }
         }
 
@@ -301,8 +358,10 @@ namespace WindowScatter
             thumb.ThumbnailHandle = IntPtr.Zero;
             if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
             hitCanvas.Children.Remove(thumb.ClickTarget);
+            hitCanvas.Children.Remove(thumb.CloseTarget);
             chromeCanvas.Children.Remove(thumb.Highlight);
             chromeCanvas.Children.Remove(thumb.Label);
+            chromeCanvas.Children.Remove(thumb.CloseButton);
         }
 
         public void Clear()
@@ -369,6 +428,13 @@ namespace WindowScatter
         {
             if (sender is Border { Tag: WindowThumb thumb })
                 ThumbClicked?.Invoke(thumb, e.ChangedButton);
+            e.Handled = true;
+        }
+
+        private void CloseTarget_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Left && sender is Border { Tag: WindowThumb thumb })
+                CloseClicked?.Invoke(thumb);
             e.Handled = true;
         }
 
