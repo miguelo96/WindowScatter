@@ -111,6 +111,9 @@ namespace WindowScatter
         /// <summary>How much longer than the rest windows leaving the overview take.</summary>
         private const double LeaveStretch = 1.8;
 
+        /// <summary>How far into their shrink the leaving windows are fully faded out.</summary>
+        private const double LeaveFadeEnd = 0.5;
+
         /// <summary>
         /// The animation clock is the number of display refreshes that have gone by,
         /// not the wall-clock time this thread happens to wake up at. DwmFlush wake-ups
@@ -175,9 +178,9 @@ namespace WindowScatter
                         if (t.AnimFade == ThumbFade.Out)
                         {
                             // Leaving: shrinks into the middle, slowing down as it goes, and
-                            // fades out steadily from the start, gone before it stops shrinking.
+                            // fades out steadily from the start, gone halfway through the shrink.
                             t.Current = ThumbRect.Lerp(t.AnimFrom, t.AnimTo, 1 - Math.Pow(1 - leave, 2));
-                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * (1 - Math.Min(1.0, leave / 0.75))));
+                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * (1 - Math.Min(1.0, leave / LeaveFadeEnd))));
                         }
                         else if (t.AnimFade == ThumbFade.In)
                         {
@@ -208,7 +211,7 @@ namespace WindowScatter
                     lastFlush = now;
                     frames?.Add(dt * 1000.0);
 
-                    if (progress >= 1.0 && leave >= 1.0) break;
+                    if (progress >= 1.0 && leave >= LeaveFadeEnd) break; // no need to finish shrinking unseen
                     if (!animRunning || gen != animGen) return;
 
                     // One refresh per presented frame. Only skip ahead when the total time
