@@ -71,6 +71,10 @@ namespace WindowScatter
         /// <summary>DWM opacity (dimmed when filtered out).</summary>
         public volatile byte Opacity = 255;
 
+        /// <summary>The opacity last sent to DWM (mid-fade it differs from <see cref="Opacity"/>).</summary>
+        public volatile byte ShownOpacity = 255;
+        public byte AnimFromOpacity;
+
         public bool MatchesFilter = true;
 
         // WPF elements: hit target on the overlay, decorations on the chrome window.

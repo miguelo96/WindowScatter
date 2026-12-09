@@ -81,6 +81,7 @@ namespace WindowScatter
                 t.AnimTo = target(t);
                 t.AnimPop = pop?.Invoke(t) ?? false;
                 t.AnimFade = fade?.Invoke(t) ?? ThumbFade.None;
+                t.AnimFromOpacity = t.ShownOpacity;
             }
 
             int gen = ++animGen;
@@ -185,9 +186,11 @@ namespace WindowScatter
                         }
                         else if (t.AnimFade == ThumbFade.In)
                         {
-                            // Coming back: visible early, landing with the others.
+                            // Coming back: visible early, landing with the others. From the
+                            // opacity it has now: closed mid-scatter, it was still fading out.
                             t.Current = ThumbRect.Lerp(t.AnimFrom, t.AnimTo, eased);
-                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * Math.Min(1.0, progress / 0.5)));
+                            double shown = Math.Min(1.0, progress / 0.5);
+                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.AnimFromOpacity + (t.Opacity - t.AnimFromOpacity) * shown));
                         }
                         else if (t.AnimPop)
                         {

@@ -314,6 +314,7 @@ namespace WindowScatter
             if (handle == IntPtr.Zero) return;
 
             var r = thumb.Current;
+            thumb.ShownOpacity = opacityOverride ?? thumb.Opacity;
             if (thumb.Composed is { } composed)
             {
                 // Square while it lies over its window (maximized and fullscreen windows
