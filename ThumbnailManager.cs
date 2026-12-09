@@ -35,6 +35,10 @@ namespace WindowScatter
         private bool showTitles = true;
         private bool interactive;
         private const double CloseSize = 24;
+        private static readonly Geometry CrossGeometry = Geometry.Parse("M0,0 L8,8 M8,0 L0,8");
+
+        // Selection ring around a thumbnail (the close button sits on its corner).
+        private const double RingGap = 6, RingThickness = 3, RingRadius = 9;
 
         public event Action<WindowThumb, MouseButton>? ThumbClicked;
         public event Action<WindowThumb>? ThumbHovered;
@@ -125,8 +129,8 @@ namespace WindowScatter
 
             thumb.Highlight = new Border
             {
-                BorderThickness = new Thickness(3),
-                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(RingThickness),
+                CornerRadius = new CornerRadius(RingRadius),
                 Opacity = 0,
             };
             StyleHighlight(thumb.Highlight);
@@ -176,12 +180,14 @@ namespace WindowScatter
                 BorderThickness = new Thickness(1),
                 Opacity = 0,
                 Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 0, Opacity = 0.6, Color = Colors.Black },
-                Child = new TextBlock
+                // Drawn rather than a "✕" glyph, which sits below center in Segoe UI.
+                Child = new System.Windows.Shapes.Path
                 {
-                    Text = "✕",
-                    Foreground = Brushes.White,
-                    FontSize = 11,
-                    FontWeight = FontWeights.Bold,
+                    Data = CrossGeometry,
+                    Stroke = Brushes.White,
+                    StrokeThickness = 2,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
@@ -234,11 +240,10 @@ namespace WindowScatter
             Canvas.SetLeft(thumb.ClickTarget, x);
             Canvas.SetTop(thumb.ClickTarget, y);
 
-            const double ring = 6;
-            thumb.Highlight.Width = w + ring * 2;
-            thumb.Highlight.Height = h + ring * 2;
-            Canvas.SetLeft(thumb.Highlight, x - ring);
-            Canvas.SetTop(thumb.Highlight, y - ring);
+            thumb.Highlight.Width = w + RingGap * 2;
+            thumb.Highlight.Height = h + RingGap * 2;
+            Canvas.SetLeft(thumb.Highlight, x - RingGap);
+            Canvas.SetTop(thumb.Highlight, y - RingGap);
 
             double maxLabel = Math.Max(160, w + 40);
             var text = (TextBlock)((StackPanel)thumb.Label.Child).Children[1];
@@ -248,8 +253,11 @@ namespace WindowScatter
             Canvas.SetLeft(thumb.Label, x + (w - labelW) / 2);
             Canvas.SetTop(thumb.Label, y + h + 8);
 
-            // Overlapping the corner, like macOS.
-            double cx = x + w - CloseSize * 0.75, cy = y - CloseSize * 0.25;
+            // Centered on the ring's rounded top-right corner: the point of the arc
+            // (along the middle of its stroke) at 45 degrees.
+            double arc = RingRadius - RingThickness / 2;
+            double inset = RingThickness / 2 + arc * (1 - Math.Sqrt(0.5));
+            double cx = x + w + RingGap - inset - CloseSize / 2, cy = y - RingGap + inset - CloseSize / 2;
             Canvas.SetLeft(thumb.CloseButton, cx);
             Canvas.SetTop(thumb.CloseButton, cy);
             Canvas.SetLeft(thumb.CloseTarget, cx);
