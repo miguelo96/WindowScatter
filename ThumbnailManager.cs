@@ -46,8 +46,8 @@ namespace WindowScatter
         private const double RingGap = 6, RingThickness = 3, SquareRingRadius = 9;
         private double ringRadius = SquareRingRadius;
 
-        // Rounded corners: Windows 11's own window radius.
-        private const double CornerRadiusDip = 8;
+        // Rounded corners (radius in DIPs, from the settings).
+        private double cornerRadiusDip = 8;
         private bool roundedCorners;
         private bool compositorTried;
         private ThumbnailCompositor? compositor;
@@ -103,7 +103,7 @@ namespace WindowScatter
         {
             this.dpiScale = dpiScale <= 0 ? 1.0 : dpiScale;
             this.showTitles = showTitles;
-            cornerRadiusPx = (float)(CornerRadiusDip * this.dpiScale);
+            cornerRadiusPx = (float)(cornerRadiusDip * this.dpiScale);
 
             foreach (var layout in layoutsBottomToTop)
                 Add(layout);
@@ -341,19 +341,23 @@ namespace WindowScatter
         }
 
         /// <summary>
-        /// Rounded corners on or off; takes effect for thumbnails registered from now
-        /// on (the next time the overview opens). Off, or if this Windows can't do
-        /// them, thumbnails are plain DWM thumbnails with square corners.
+        /// Rounded corners on or off, and their radius in DIPs; takes effect for
+        /// thumbnails registered from now on (the next time the overview opens). Off,
+        /// or if this Windows can't do them, thumbnails are plain DWM thumbnails with
+        /// square corners. The selection ring is kept concentric with the corners.
         /// </summary>
-        public void SetRoundedCorners(bool on)
+        public void SetRoundedCorners(bool on, double radiusDip)
         {
+            cornerRadiusDip = Math.Max(0, radiusDip);
             if (on && !compositorTried)
             {
                 compositorTried = true;
                 compositor = ThumbnailCompositor.TryCreate(ownerHwnd);
             }
             roundedCorners = on && compositor != null;
-            ringRadius = roundedCorners ? CornerRadiusDip + RingGap : SquareRingRadius;
+            // The ring's outer edge is RingGap outside the thumbnail, so this radius
+            // puts its curve around the thumbnail's at an even distance.
+            ringRadius = roundedCorners ? cornerRadiusDip + RingGap : SquareRingRadius;
         }
 
         /// <summary>Where rounded thumbnails go, or null while they're off (or unavailable).</summary>

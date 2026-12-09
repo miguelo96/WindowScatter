@@ -44,6 +44,12 @@ namespace WindowScatter
         public bool RoundedCorners { get; set; } = true;
 
         /// <summary>
+        /// Radius of the rounded thumbnail corners, in pixels at 100% scaling (1 to 24).
+        /// 8 is Windows 11's own window radius. The selection ring follows it.
+        /// </summary>
+        public double CornerRadius { get; set; } = 8;
+
+        /// <summary>
         /// With the blurred background: how blurred it is, from 0 (sharp) to 1 (Windows'
         /// full blur). Below 1 the sharp desktop is mixed back in over the blur; Windows'
         /// blur-behind has a fixed radius, so this can't go past it.
@@ -223,6 +229,8 @@ namespace WindowScatter
             BackgroundDim = Math.Clamp(BackgroundDim, 0.0, 1.0);
             if (double.IsNaN(BlurStrength)) BlurStrength = 1.0;
             BlurStrength = Math.Clamp(BlurStrength, 0.0, 1.0);
+            if (double.IsNaN(CornerRadius)) CornerRadius = 8;
+            CornerRadius = Math.Clamp(CornerRadius, 1, 24);
             return this;
         }
 

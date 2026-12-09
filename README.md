@@ -114,6 +114,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "HighlightColor": "White",
   "HighlightGlow": true,
   "RoundedCorners": true,
+  "CornerRadius": 8,
   "BackgroundDim": 0.35,
   "ShowWindowTitles": true,
   "CenterActiveWindow": true,
@@ -138,6 +139,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `HighlightColor` | string | `"White"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
 | `HighlightGlow` | bool | `true` | A soft glow of the highlight color around the selection ring |
 | `RoundedCorners` | bool | `true` | Rounded thumbnail corners, like Windows 11's windows. Relies on an undocumented Windows function; where it isn't available the thumbnails stay square |
+| `CornerRadius` | double | `8` | Radius of the rounded corners in pixels at 100% scaling (1 to 24); 8 matches Windows 11's windows. The selection ring follows it |
 | `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |

@@ -49,6 +49,7 @@ namespace WindowScatter
             }
             GlowBox.IsChecked = s.HighlightGlow;
             RoundedBox.IsChecked = s.RoundedCorners;
+            RadiusSlider.Value = s.CornerRadius;
             TitlesBox.IsChecked = s.ShowWindowTitles;
             CenterBox.IsChecked = s.CenterActiveWindow;
 
@@ -103,6 +104,7 @@ namespace WindowScatter
             string color = SelectedColor;
             bool glow = GlowBox.IsChecked == true;
             bool rounded = RoundedBox.IsChecked == true;
+            double radius = Math.Round(RadiusSlider.Value);
             bool titles = TitlesBox.IsChecked == true;
             bool center = CenterBox.IsChecked == true;
             double speed = Math.Round(SpeedSlider.Value, 2);
@@ -125,6 +127,7 @@ namespace WindowScatter
                 s.HighlightColor = color;
                 s.HighlightGlow = glow;
                 s.RoundedCorners = rounded;
+                s.CornerRadius = radius;
                 s.ShowWindowTitles = titles;
                 s.CenterActiveWindow = center;
                 s.AnimationSpeed = speed;
@@ -182,6 +185,7 @@ namespace WindowScatter
             DelayLabel.Text = $"Delay: {DelaySlider.Value:0} ms";
             DimLabel.Text = $"Darken: {DimSlider.Value * 100:0}%";
             BlurLabel.Text = $"Blur strength: {BlurSlider.Value * 100:0}%";
+            RadiusLabel.Text = $"Corner radius: {RadiusSlider.Value:0} px";
             SpeedLabel.Text = $"Scatter: {Seconds(SpeedSlider.Value)}";
             if (SameReturnBox.IsChecked == true) ReturnSlider.Value = SpeedSlider.Value;
             ReturnLabel.Text = $"Return: {Seconds(ReturnSlider.Value)}";

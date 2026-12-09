@@ -38,6 +38,15 @@ public class AppSettingsTests
     }
 
     [Fact]
+    public void Corner_radius_defaults_to_windows_and_stays_in_range()
+    {
+        Assert.Equal(8, AppSettings.Parse("{}")!.CornerRadius);
+        Assert.Equal(16, AppSettings.Parse("{ \"CornerRadius\": 16 }")!.CornerRadius);
+        Assert.Equal(24, AppSettings.Parse("{ \"CornerRadius\": 100 }")!.Normalize().CornerRadius);
+        Assert.Equal(1, AppSettings.Parse("{ \"CornerRadius\": -3 }")!.Normalize().CornerRadius);
+    }
+
+    [Fact]
     public void Parses_comments_and_any_case()
     {
         var s = AppSettings.Parse("{ // comment\n \"backgroundstyle\": \"Blur\", \"animationspeed\": \"0.5\" }")!;

@@ -328,7 +328,7 @@ namespace WindowScatter
                 BackgroundImage.Effect = null;
                 SetBlur(false);
                 // Before the desktop layer: with rounded thumbnails it must be a composition visual too.
-                thumbs.SetRoundedCorners(settings.RoundedCorners);
+                thumbs.SetRoundedCorners(settings.RoundedCorners, settings.CornerRadius);
                 if (desktop.Capture(hwnd, monitor, compositor: thumbs.Compositor))
                 {
                     wallpaper.Clear();

@@ -90,6 +90,11 @@
                 <TextBlock x:Name="ColorError" Style="{StaticResource Hint}" Text="A color name like DodgerBlue, or #RRGGBB."/>
                 <CheckBox x:Name="GlowBox" Content="Glow around the selection ring"/>
                 <CheckBox x:Name="RoundedBox" Content="Rounded thumbnail corners"/>
+                <TextBlock x:Name="RadiusLabel" Text="Corner radius" IsEnabled="{Binding IsChecked, ElementName=RoundedBox}"/>
+                <Slider x:Name="RadiusSlider" Minimum="1" Maximum="24" SmallChange="1" LargeChange="4"
+                        TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="Slider_ValueChanged"
+                        IsEnabled="{Binding IsChecked, ElementName=RoundedBox}"
+                        ToolTip="8 px is Windows 11's own window corners; the selection ring follows"/>
 
                 <CheckBox x:Name="TitlesBox" Content="Show window titles"/>
                 <CheckBox x:Name="CenterBox" Content="Put the window you were using in the middle"/>
