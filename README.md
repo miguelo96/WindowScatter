@@ -3,7 +3,7 @@
 A Windows utility that brings macOS Exposé-style window management to your desktop. Trigger it with a hotkey or hot corner and all your open windows fan out into a live thumbnail overview. Click one to switch to it, press Escape to dismiss.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
-![Framework](https://img.shields.io/badge/.NET-8.0-purple)
+![Framework](https://img.shields.io/badge/.NET-10.0-purple)
 ![WPF](https://img.shields.io/badge/UI-WPF-blueviolet)
 
 ---
@@ -20,14 +20,15 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
-- **Close windows from the overview**: click the × on the hovered thumbnail, middle-click it, or press Delete. If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
+- **Close windows from the overview**: click the red × on the hovered thumbnail's corner, middle-click it, or press Delete. If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
 - **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner. Flick into the corner again while the overview is up to go back to the window you started from
 - **Configurable hotkey** (default `Win+W`); press it again to close the overview
+- **Your window in the middle**: the window you were using is placed at the center of the overview, so you don't have to look for it
 - **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows
 - **Live settings**: edits to `settings.json` apply immediately, no restart
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
 - **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu)
-- **Tray icon**: click to open the overview; menu for hot corner, background, highlight color, titles, run-on-startup, settings file and log
+- **Tray icon**: click to open the overview; menu for settings, hot corner, background, highlight color, titles, run-on-startup, settings file and log
 - **Update notifications**: the tray tells you when a new release is out (once a day check, can be turned off)
 - **Settings window**: every option in one place (tray menu > Settings...); `settings.json` still works too
 - **Command line**: `--toggle`, `--settings` and `--quit`, for mouse buttons, Stream Deck, AutoHotkey, etc.
@@ -47,7 +48,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 
 ### Install
 
-With [winget](https://learn.microsoft.com/windows/package-manager/winget/):
+With [winget](https://learn.microsoft.com/windows/package-manager/winget/) (once the package is approved in the winget repository):
 
 ```powershell
 winget install miguelo96.WindowScatter
@@ -58,7 +59,7 @@ Or download a zip from [Releases](https://github.com/miguelo96/WindowScatter/rel
 | Zip | Size | Needs |
 |---|---|---|
 | `WindowScatter-vX.zip` | ~60 MB | Nothing |
-| `WindowScatter-vX-framework-dependent.zip` | ~0.3 MB | .NET 10 Desktop Runtime |
+| `WindowScatter-vX-framework-dependent.zip` | ~0.1 MB | .NET 10 Desktop Runtime |
 
 ### Build from source
 
@@ -193,6 +194,8 @@ WindowScatter/
 ├── KeyboardHook.cs                # Global hotkey + overlay keys (low-level hook on its own thread)
 ├── HotCornerManager.cs            # Hot corner polling
 ├── TrayIcon.cs                    # Notification-area icon and menu
+├── SettingsWindow.xaml / .cs      # Settings window (tray menu > Settings..., or --settings)
+├── UpdateChecker.cs               # Daily check of GitHub's latest release
 ├── PerformanceBoost.cs            # Priority / timer / working-set tweaks while open
 ├── AppSettings.cs                 # settings.json load/save/validation
 ├── HotkeyParser.cs                # "Win+W" -> modifiers + virtual key
@@ -201,7 +204,10 @@ WindowScatter/
 ├── Log.cs                         # %LOCALAPPDATA%\WindowScatter\log.txt
 ├── Win32Interop.cs                # P/Invoke declarations
 ├── tests/WindowScatter.Tests/     # xUnit tests: layout, settings, hotkeys
+├── scripts/publish.ps1            # Builds both release zips and the winget manifests
+├── scripts/winget-manifests.ps1   # Writes the winget manifests for a version
 ├── scripts/monitor-lag.ps1        # Animation timing probe (WINDOWSCATTER_FRAMELOG)
+├── packaging/winget/              # winget manifests, in the winget-pkgs folder layout
 └── .github/workflows/ci.yml       # Build, test and publish on every push
 ```
 
@@ -224,7 +230,7 @@ WindowScatter/
 - Windows only; relies heavily on DWM and Win32 APIs
 - Minimized windows are not shown (DWM has nothing to draw for them)
 - One monitor at a time: the overview shows the windows of the monitor under the cursor
-- No settings window yet: edit `settings.json` (changes apply live) or use the tray menu
+- The exe isn't code-signed, so SmartScreen may ask for confirmation the first time you run it
 
 ---
 
