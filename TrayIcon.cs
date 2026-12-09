@@ -121,7 +121,8 @@ namespace WindowScatter
 
         public void ShowBalloon(string title, string text)
         {
-            try { icon.ShowBalloonTip(3000, title, text, Forms.ToolTipIcon.Info); } catch { }
+            try { icon.ShowBalloonTip(3000, title, text, Forms.ToolTipIcon.Info); }
+            catch (Exception ex) { Log.Error("Showing notification", ex); }
         }
 
         private static void OpenFile(string path)

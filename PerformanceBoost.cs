@@ -30,7 +30,8 @@ namespace WindowScatter
         {
             if (active) return;
             active = true;
-            try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
+            try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; }
+            catch (Exception ex) { Log.Error("Raising process priority", ex); }
             timeBeginPeriod(1);
             SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
             ApplyWorkingSetFloor();
@@ -43,7 +44,8 @@ namespace WindowScatter
             RestoreWorkingSet();
             timeEndPeriod(1);
             SetThreadExecutionState(ES_CONTINUOUS);
-            try { Process.GetCurrentProcess().PriorityClass = normalPriority; } catch { }
+            try { Process.GetCurrentProcess().PriorityClass = normalPriority; }
+            catch (Exception ex) { Log.Error("Restoring process priority", ex); }
         }
 
         private void ApplyWorkingSetFloor()
@@ -61,7 +63,10 @@ namespace WindowScatter
 
                 wsApplied = SetProcessWorkingSetSizeEx(proc.Handle, (UIntPtr)desired, (UIntPtr)max, QUOTA_LIMITS_HARDWS_MIN_DISABLE);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("Reserving working set", ex);
+            }
         }
 
         private void RestoreWorkingSet()
@@ -73,7 +78,10 @@ namespace WindowScatter
                 using var proc = Process.GetCurrentProcess();
                 SetProcessWorkingSetSizeEx(proc.Handle, origWsMin, origWsMax, QUOTA_LIMITS_HARDWS_MIN_DISABLE);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("Restoring working set", ex);
+            }
         }
     }
 }

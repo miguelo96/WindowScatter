@@ -1,0 +1,8 @@
+root = true
+
+[*.cs]
+# Dead code fails the build (EnforceCodeStyleInBuild in the csproj).
+dotnet_diagnostic.IDE0051.severity = warning  # unused private member
+dotnet_diagnostic.IDE0052.severity = warning  # private member written but never read
+dotnet_diagnostic.IDE0060.severity = warning  # unused parameter
+dotnet_diagnostic.CS0168.severity = warning   # variable declared but never used

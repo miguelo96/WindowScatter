@@ -295,7 +295,10 @@ namespace WindowScatter
                 sb.AppendLine(extra);
                 System.IO.File.WriteAllText(System.IO.Path.Combine(dir, $"frames-{phase}-{DateTime.Now:HHmmss-fff}.csv"), sb.ToString());
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("Writing frame log", ex);
+            }
         }
     }
 }

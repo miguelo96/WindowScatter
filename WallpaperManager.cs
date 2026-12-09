@@ -106,7 +106,10 @@ namespace WindowScatter
                     if (files.Length > 0) return files[0];
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("Finding the cached wallpaper", ex);
+            }
             return null;
         }
     }

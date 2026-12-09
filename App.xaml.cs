@@ -90,7 +90,8 @@ namespace WindowScatter
             quitEvent?.Dispose();
             if (instanceMutex != null)
             {
-                try { instanceMutex.ReleaseMutex(); } catch { }
+                try { instanceMutex.ReleaseMutex(); }
+                catch (ApplicationException) { } // not owned by this thread: nothing to release
                 instanceMutex.Dispose();
             }
             base.OnExit(e);

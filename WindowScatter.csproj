@@ -2,27 +2,30 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <!-- Plain net8.0-windows: no WinRT APIs are used, and the versioned TFM pulled
+    <!-- Plain net11.0-windows: no WinRT APIs are used, and the versioned TFM pulled
          ~30 MB of Windows SDK projection assemblies into the output. -->
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>3.1.0</Version>
+    <Version>3.1.1</Version>
     <Product>WindowScatter</Product>
     <Description>Exposé-style window overview for Windows</Description>
     <!-- DPI awareness is declared in app.manifest on purpose: this is a WPF app,
          WinForms is only used for the tray icon. -->
-    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Unused private members etc. (.editorconfig) fail the build in CI too. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- standalone spike project lives under spike/; keep it out of this compilation -->
-    <Compile Remove="spike\**\*.cs" />
-    <None Remove="spike\**" />
+    <!-- The test project lives under tests/; keep it out of this compilation. -->
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+    <Page Remove="tests\**" />
   </ItemGroup>
 
   <ItemGroup>

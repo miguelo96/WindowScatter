@@ -107,7 +107,7 @@ namespace WindowScatter
             {
                 try
                 {
-                    settings = JsonSerializer.Deserialize<AppSettings>(ReadShared(SettingsPath), JsonOptions);
+                    settings = Parse(ReadShared(SettingsPath));
                 }
                 catch (Exception ex)
                 {
@@ -132,7 +132,7 @@ namespace WindowScatter
             try
             {
                 if (!File.Exists(SettingsPath)) return null;
-                return JsonSerializer.Deserialize<AppSettings>(ReadShared(SettingsPath), JsonOptions)?.Normalize();
+                return Parse(ReadShared(SettingsPath))?.Normalize();
             }
             catch (Exception ex)
             {
@@ -146,10 +146,19 @@ namespace WindowScatter
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(fs);
-            // JSON forbids leading zeros ("HotCornerDelay": 000 made the whole file
-            // invalid); drop them from number values instead of rejecting the file.
-            return System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd(), @"(?<=[:\[,]\s*-?)0+(?=\d)", "");
+            return reader.ReadToEnd();
         }
+
+        /// <summary>Deserializes settings.json text (not normalized). Throws on invalid JSON.</summary>
+        internal static AppSettings? Parse(string json) =>
+            JsonSerializer.Deserialize<AppSettings>(StripLeadingZeros(json), JsonOptions);
+
+        /// <summary>
+        /// JSON forbids leading zeros ("HotCornerDelay": 000 made the whole file
+        /// invalid); drop them from number values instead of rejecting the file.
+        /// </summary>
+        internal static string StripLeadingZeros(string json) =>
+            System.Text.RegularExpressions.Regex.Replace(json, @"(?<=[:\[,]\s*-?)0+(?=\d)", "");
 
         /// <summary>Clamps out-of-range values instead of letting them break the app.</summary>
         public AppSettings Normalize()
@@ -210,7 +219,10 @@ namespace WindowScatter
                     return System.Windows.Media.Color.FromRgb((byte)(v & 0xFF), (byte)((v >> 8) & 0xFF), (byte)((v >> 16) & 0xFF));
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("Reading the accent color", ex);
+            }
             return System.Windows.Media.Color.FromRgb(0x0A, 0x84, 0xFF);
         }
 

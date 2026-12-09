@@ -416,3 +416,6 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# Output of scripts/monitor-lag.ps1
+scripts/*.csv

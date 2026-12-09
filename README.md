@@ -34,7 +34,8 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 ## Requirements
 
 - Windows 10 or Windows 11
-- [.NET 8.0 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) (Desktop Runtime)
+- Nothing else for the release zip (it's self-contained)
+- To build from source: the [.NET 11 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/11.0)
 
 ---
 
@@ -46,10 +47,11 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 git clone https://github.com/miguelo96/WindowScatter.git
 cd WindowScatter
 dotnet build -c Release
-dotnet run
+dotnet run --project WindowScatter.csproj
+dotnet test tests/WindowScatter.Tests
 ```
 
-Or open `WindowScatter.csproj` in Visual Studio 2022+ and hit Run.
+Or open `WindowScatter.slnx` in Visual Studio 2026 and hit Run.
 
 Or just download the zip folder on releases and run WindowScatter.exe.
 
@@ -171,10 +173,12 @@ WindowScatter/
 ├── MonitorHelper.cs               # Monitor bounds and DPI
 ├── WindowInfo.cs                  # Data types
 ├── Log.cs                         # %LOCALAPPDATA%\WindowScatter\log.txt
-└── Win32Interop.cs                # P/Invoke declarations
+├── Win32Interop.cs                # P/Invoke declarations
+├── tests/WindowScatter.Tests/     # xUnit tests: layout, settings, hotkeys
+├── scripts/monitor-lag.ps1        # Animation timing probe (WINDOWSCATTER_FRAMELOG)
+└── .github/workflows/ci.yml       # Build, test and publish on every push
 ```
 
-`spike/DCompSpike` is a standalone experiment with DirectComposition thumbnail visuals; it is not part of the app build.
 
 ---
 

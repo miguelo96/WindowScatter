@@ -65,7 +65,8 @@ namespace WindowScatter
         {
             Task t;
             lock (gate) t = queue;
-            try { t.Wait(timeoutMs); } catch { }
+            try { t.Wait(timeoutMs); }
+            catch (Exception ex) { Log.Error("Waiting for wallpaper restore", ex); }
         }
 
         /// <summary>After a crash or kill: restore flags recorded by the previous run.</summary>

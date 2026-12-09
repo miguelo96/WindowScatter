@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build
+        run: dotnet build WindowScatter.slnx -c Release -warnaserror
+
+      - name: Test
+        run: dotnet test tests/WindowScatter.Tests -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Publish self-contained exe
+        run: >
+          dotnet publish WindowScatter.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -o publish
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: WindowScatter-${{ github.sha }}
+          path: publish/WindowScatter.exe
+          retention-days: 14

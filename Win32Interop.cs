@@ -73,17 +73,6 @@ namespace WindowScatter
             public bool fSourceClientAreaOnly;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct WINDOWPLACEMENT
-        {
-            public int length;
-            public int flags;
-            public int showCmd;
-            public POINT ptMinPosition;
-            public POINT ptMaxPosition;
-            public RECT rcNormalPosition;
-        }
-
         #endregion
 
         #region Windows
@@ -152,9 +141,6 @@ namespace WindowScatter
         [DllImport("user32.dll")]
         internal static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
 
         [DllImport("user32.dll", SetLastError = true)]
         internal static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -180,24 +166,19 @@ namespace WindowScatter
 
         internal const int GWL_STYLE = -16;
         internal const int GWL_EXSTYLE = -20;
-        internal const int WS_EX_TOPMOST = 0x00000008;
         internal const int WS_EX_TRANSPARENT = 0x00000020;
         internal const int WS_EX_TOOLWINDOW = 0x00000080;
         internal const int WS_EX_APPWINDOW = 0x00040000;
         internal const int WS_EX_NOACTIVATE = 0x08000000;
 
         internal const int SW_RESTORE = 9;
-        internal const int SW_SHOWMAXIMIZED = 3;
 
         internal static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-        internal static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
         internal const uint SWP_NOSIZE = 0x0001;
         internal const uint SWP_NOMOVE = 0x0002;
-        internal const uint SWP_NOZORDER = 0x0004;
         internal const uint SWP_NOACTIVATE = 0x0010;
         internal const uint SWP_SHOWWINDOW = 0x0040;
-        internal const uint SWP_HIDEWINDOW = 0x0080;
 
         // WinEvents: windows appearing/disappearing while the overlay is open.
         internal delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
@@ -238,7 +219,6 @@ namespace WindowScatter
         internal const int WCA_ACCENT_POLICY = 19;
         internal const int ACCENT_DISABLED = 0;
         internal const int ACCENT_ENABLE_BLURBEHIND = 3;
-        internal const int ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct MARGINS { public int Left, Right, Top, Bottom; }
@@ -299,9 +279,6 @@ namespace WindowScatter
 
         [DllImport("user32.dll")]
         internal static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
-
-        [DllImport("user32.dll")]
-        internal static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
         [DllImport("user32.dll")]
         internal static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
@@ -419,7 +396,6 @@ namespace WindowScatter
         internal const int WM_SYSKEYDOWN = 0x0104;
         internal const int WM_SYSKEYUP = 0x0105;
         internal const uint KEYEVENTF_KEYUP = 0x0002;
-        internal const uint LLKHF_INJECTED = 0x00000010;
 
         internal const int VK_LBUTTON = 0x01;
         internal const int VK_RBUTTON = 0x02;
@@ -441,12 +417,8 @@ namespace WindowScatter
         internal const int VK_DELETE = 0x2E;
         internal const int VK_LWIN = 0x5B;
         internal const int VK_RWIN = 0x5C;
-        internal const int VK_LSHIFT = 0xA0;
-        internal const int VK_RSHIFT = 0xA1;
         internal const int VK_LCONTROL = 0xA2;
         internal const int VK_RCONTROL = 0xA3;
-        internal const int VK_LMENU = 0xA4;
-        internal const int VK_RMENU = 0xA5;
 
         #endregion
 

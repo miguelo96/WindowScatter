@@ -337,7 +337,11 @@ namespace WindowScatter
                         PositionElements(t, t.ClickTarget.IsHitTestVisible ? t.Current : t.Slot);
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // The title still shows without an icon.
+                    Log.Error("Loading window icon", ex);
+                }
             }
         }
 

@@ -57,7 +57,10 @@ namespace WindowScatter
                 if (h != IntPtr.Zero && GetDpiForMonitor(h, 0, out uint dpiX, out _) == 0 && dpiX > 0)
                     return dpiX / 96.0;
             }
-            catch { }
+            catch (Exception ex) // EntryPointNotFoundException before Windows 8.1
+            {
+                Log.Error("Reading monitor DPI, assuming 100%", ex);
+            }
             return 1.0;
         }
 
@@ -75,7 +78,10 @@ namespace WindowScatter
                         return 1000.0 / mode.dmDisplayFrequency;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error("Reading the refresh rate, assuming 60 Hz", ex);
+            }
             return 1000.0 / 60;
         }
 

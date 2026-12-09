@@ -16,6 +16,9 @@ namespace WindowScatter
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WindowScatter", "log.txt");
 
+        /// <summary>Off in the unit tests, so they don't write into the real log.</summary>
+        internal static bool WriteToFile { get; set; } = true;
+
         public static void Info(string message) => Write("INFO", message);
 
         public static void Error(string context, Exception ex) => Write("ERROR", $"{context}: {ex}");
@@ -24,6 +27,7 @@ namespace WindowScatter
         {
             try
             {
+                if (WriteToFile)
                 lock (gate)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
@@ -37,7 +41,11 @@ namespace WindowScatter
                     File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}");
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // The log can't log its own failure (disk full, file locked); logging must never throw.
+                System.Diagnostics.Debug.WriteLine($"Log write failed: {ex.Message}");
+            }
             System.Diagnostics.Debug.WriteLine($"[{level}] {message}");
         }
     }

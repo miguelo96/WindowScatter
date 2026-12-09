@@ -1,0 +1,90 @@
+using System.Windows.Media;
+
+namespace WindowScatter.Tests;
+
+public class AppSettingsTests
+{
+    [Theory]
+    [InlineData("{\"HotCornerDelay\": 000}", "{\"HotCornerDelay\": 0}")]
+    [InlineData("{\"HotCornerDelay\": 0500}", "{\"HotCornerDelay\": 500}")]
+    [InlineData("{\"A\": -007}", "{\"A\": -7}")]
+    [InlineData("{\"A\": [01, 002]}", "{\"A\": [1, 2]}")]
+    [InlineData("{\"A\": 0.25, \"B\": 0, \"C\": 100}", "{\"A\": 0.25, \"B\": 0, \"C\": 100}")]
+    [InlineData("{\"Hotkey\": \"007\"}", "{\"Hotkey\": \"007\"}")] // strings untouched
+    public void Strips_leading_zeros_from_numbers_only(string json, string expected)
+    {
+        Assert.Equal(expected, AppSettings.StripLeadingZeros(json));
+    }
+
+    [Fact]
+    public void Parses_zero_padded_delay() // issue #18
+    {
+        var s = AppSettings.Parse("{ \"HotCornerDelay\": 000, }")!;
+        Assert.Equal(0, s.HotCornerDelay);
+    }
+
+    [Fact]
+    public void Parses_comments_and_any_case()
+    {
+        var s = AppSettings.Parse("{ // comment\n \"backgroundstyle\": \"Blur\", \"animationspeed\": \"0.5\" }")!;
+        Assert.Equal("Blur", s.BackgroundStyle);
+        Assert.Equal(0.5, s.AnimationSpeed);
+    }
+
+    [Fact]
+    public void Normalize_clamps_and_repairs_values()
+    {
+        var s = new AppSettings
+        {
+            Hotkey = "Win+Nope",
+            HotCornerPosition = " bottomright ",
+            HotCornerDelay = 99999,
+            AnimationSpeed = 10,
+            ReturnAnimationSpeed = -1,
+            BackgroundDim = double.NaN,
+            BackgroundStyle = "BLUR",
+            HighlightColor = "not a color",
+        }.Normalize();
+
+        Assert.Equal("Win+W", s.Hotkey);
+        Assert.Equal("BottomRight", s.HotCornerPosition);
+        Assert.Equal(10000, s.HotCornerDelay);
+        Assert.Equal(3.0, s.AnimationSpeed);
+        Assert.Equal(0.0, s.ReturnAnimationSpeed);
+        Assert.Equal(0.35, s.BackgroundDim);
+        Assert.True(s.BlurBackground);
+        Assert.Equal("White", s.HighlightColor);
+    }
+
+    [Fact]
+    public void Unknown_background_style_means_dim()
+    {
+        Assert.False(new AppSettings { BackgroundStyle = "Sparkles" }.Normalize().BlurBackground);
+    }
+
+    [Fact]
+    public void Return_duration_defaults_to_animation_speed()
+    {
+        Assert.Equal(0.4, new AppSettings { AnimationSpeed = 0.4 }.ReturnDuration);
+        Assert.Equal(1.2, new AppSettings { AnimationSpeed = 0.4, ReturnAnimationSpeed = 1.2 }.ReturnDuration);
+    }
+
+    [Theory]
+    [InlineData("White", 255, 255, 255)]
+    [InlineData("DodgerBlue", 0x1E, 0x90, 0xFF)]
+    [InlineData("#0A84FF", 0x0A, 0x84, 0xFF)]
+    [InlineData(" #ff0000 ", 255, 0, 0)]
+    public void Resolves_highlight_colors(string text, byte r, byte g, byte b)
+    {
+        var c = new AppSettings { HighlightColor = text }.Normalize().ResolveHighlightColor();
+        Assert.Equal(Color.FromRgb(r, g, b), Color.FromRgb(c.R, c.G, c.B));
+    }
+
+    [Fact]
+    public void Accent_color_resolves_to_something_opaque()
+    {
+        var s = new AppSettings { HighlightColor = "Accent" }.Normalize();
+        Assert.Equal("Accent", s.HighlightColor);
+        Assert.Equal(255, s.ResolveHighlightColor().A);
+    }
+}
