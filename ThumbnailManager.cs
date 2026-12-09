@@ -35,7 +35,7 @@ namespace WindowScatter
         private bool showTitles = true;
         private bool interactive;
         private const double CloseSize = 24;
-        private static readonly Geometry CrossGeometry = Geometry.Parse("M0,0 L8,8 M8,0 L0,8");
+        private static readonly Geometry CrossGeometry = Geometry.Parse("M1,1 L9,9 M9,1 L1,9"); // 1 px margin so the 2 px stroke is inside the measured box and centers exactly
 
         // Selection ring around a thumbnail (the close button sits on its corner).
         private const double RingGap = 6, RingThickness = 3, RingRadius = 9;
@@ -258,6 +258,9 @@ namespace WindowScatter
             double arc = RingRadius - RingThickness / 2;
             double inset = RingThickness / 2 + arc * (1 - Math.Sqrt(0.5));
             double cx = x + w + RingGap - inset - CloseSize / 2, cy = y - RingGap + inset - CloseSize / 2;
+            // Whole device pixels, so the disc and the × anti-alias the same on every side.
+            cx = Math.Round(cx * dpiScale) / dpiScale;
+            cy = Math.Round(cy * dpiScale) / dpiScale;
             Canvas.SetLeft(thumb.CloseButton, cx);
             Canvas.SetTop(thumb.CloseButton, cy);
             Canvas.SetLeft(thumb.CloseTarget, cx);
