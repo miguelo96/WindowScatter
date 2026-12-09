@@ -91,6 +91,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "HighlightColor": "White",
   "BackgroundDim": 0.35,
   "ShowWindowTitles": true,
+  "CenterActiveWindow": true,
   "BackgroundStyle": "Dim",
   "KeepWallpaperAnimating": true,
   "RunOnStartup": false
@@ -109,6 +110,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `HighlightColor` | string | `"White"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
 | `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
+| `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |
 | `BackgroundStyle` | string | `"Dim"` | `"Dim"` darkens the desktop behind the thumbnails; `"Blur"` blurs the live desktop (still dimmed by `BackgroundDim`, set it to 0 for blur only). Also in the tray menu |
 | `KeepWallpaperAnimating` | bool | `true` | With Wallpaper Engine or Lively running, keep the wallpaper animating behind the overview even if a maximized window would normally pause it (the windows' maximized flag is cleared while the overview is open and put back when it closes; their size and position don't change) |
 | `RunOnStartup` | bool | `false` | Launch at logon (HKCU Run key); also in the tray menu |

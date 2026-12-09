@@ -223,6 +223,10 @@ namespace WindowScatter
 
         #region Open / close
 
+        /// <summary>The window the overview opened from, if it's shown and the setting is on.</summary>
+        private WindowInfo? CenterTarget(List<WindowInfo> windows) =>
+            settings.CenterActiveWindow ? windows.Find(w => w.Handle == startedFrom) : null;
+
         /// <summary>Hotkey, tray click and --toggle: open when hidden, otherwise dismiss.</summary>
         public void Toggle()
         {
@@ -254,7 +258,7 @@ namespace WindowScatter
 
                 previousForeground = startedFrom = GetForegroundWindow();
                 watcher.Start();
-                var layouts = WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
+                var layouts = WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(windows));
 
                 boost.Enter();
 
@@ -474,7 +478,7 @@ namespace WindowScatter
                 {
                     // No room even after shrinking: lay everything out again.
                     var all = fresh.Concat(existing.Select(t => t.Window).Reverse()).ToList();
-                    var layouts = WindowLayoutCalculator.Calculate(all, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
+                    var layouts = WindowLayoutCalculator.Calculate(all, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(all));
                     var byWindow = layouts.ToDictionary(l => l.Window);
                     foreach (var t in existing)
                         if (byWindow.TryGetValue(t.Window, out var l))

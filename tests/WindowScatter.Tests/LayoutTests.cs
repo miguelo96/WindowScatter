@@ -91,6 +91,24 @@ public class LayoutTests
         }
     }
 
+    [Theory]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(10)]
+    public void Active_window_goes_to_the_middle(int n)
+    {
+        for (int seed = 1; seed <= 10; seed++)
+        {
+            var windows = Windows(n, seed);
+            var active = windows[seed % n];
+            var l = WindowLayoutCalculator.Calculate(windows, Area, 1.0, true, centerOn: active).Single(x => x.Window == active);
+            double dx = l.X + l.Width / 2 - Area.W / 2, dy = l.Y + l.Height / 2 - Area.H / 2;
+            // Its thumbnail covers the screen center, or nearly.
+            Assert.True(Math.Abs(dx) < l.Width / 2 + 60 && Math.Abs(dy) < l.Height / 2 + 60,
+                $"seed {seed}: center off by ({dx:F0}, {dy:F0}), thumbnail {l.Width:F0}x{l.Height:F0}");
+        }
+    }
+
     [Fact]
     public void Layout_is_shifted_into_the_work_area()
     {

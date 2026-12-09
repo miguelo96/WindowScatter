@@ -36,6 +36,9 @@ namespace WindowScatter
 
         public bool ShowWindowTitles { get; set; } = true;
 
+        /// <summary>Put the window you were using in the middle of the overview.</summary>
+        public bool CenterActiveWindow { get; set; } = true;
+
         /// <summary>"Dim" darkens the desktop behind the thumbnails, "Blur" blurs it (and dims by BackgroundDim).</summary>
         public string BackgroundStyle { get; set; } = "Dim";
 

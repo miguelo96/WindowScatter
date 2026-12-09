@@ -23,8 +23,10 @@ namespace WindowScatter
 
         /// <param name="area">Where thumbnails may go, relative to the monitor: its work
         /// area, so they stay clear of a docked taskbar.</param>
+        /// <param name="centerOn">The window to put in the middle of the screen (the one
+        /// you were using), or null.</param>
         public static List<WindowLayout> Calculate(List<WindowInfo> windows, ThumbRect area,
-            double dpiScale, bool reserveLabelSpace)
+            double dpiScale, bool reserveLabelSpace, WindowInfo? centerOn = null)
         {
             if (windows.Count == 0) return new List<WindowLayout>();
 
@@ -49,7 +51,9 @@ namespace WindowScatter
             for (int draw = 0; draw < draws; draw++)
             {
                 var candidate = Scatter(windows, scaleFactor, ctx);
-                double g = Fill(candidate, ctx);
+                var pinned = centerOn == null ? null : candidate.Find(l => l.Window == centerOn);
+                if (pinned != null) SwapIntoCenter(candidate, pinned, ctx);
+                double g = Fill(candidate, ctx, pinned == null ? -1 : candidate.IndexOf(pinned));
 
                 double off = 0;
                 foreach (var l in candidate)
@@ -61,8 +65,12 @@ namespace WindowScatter
                 off /= n;
 
                 // Size counts most; each 10% of the screen diagonal a thumbnail ends up
-                // away from its window costs about as much as 10% of size.
+                // away from its window costs about as much as 10% of size. The pinned
+                // window being off center costs much more.
                 double score = (g > 0 ? g : 0.01) * (1 - off);
+                if (pinned != null)
+                    score *= Math.Max(0.05, 1 - 6 * Dist(pinned.X + pinned.Width / 2 - ctx.ScreenW / 2,
+                                                         pinned.Y + pinned.Height / 2 - ctx.ScreenH / 2) / diag);
                 if (score > bestScore) { bestScore = score; result = candidate; }
                 if (n == 1) break; // nothing to choose between
             }
@@ -76,6 +84,18 @@ namespace WindowScatter
                 l.Y += ctx.OriginY;
             }
             return result;
+        }
+
+        /// <summary>Trades places (by center) between the pinned window and whichever is nearest the screen center.</summary>
+        private static void SwapIntoCenter(List<WindowLayout> layouts, WindowLayout pinned, Context ctx)
+        {
+            double cx = ctx.ScreenW / 2, cy = ctx.ScreenH / 2;
+            var central = layouts.MinBy(l => Dist(l.X + l.Width / 2 - cx, l.Y + l.Height / 2 - cy))!;
+            if (ReferenceEquals(central, pinned)) return;
+            double pcx = pinned.X + pinned.Width / 2, pcy = pinned.Y + pinned.Height / 2;
+            double ccx = central.X + central.Width / 2, ccy = central.Y + central.Height / 2;
+            pinned.X = ccx - pinned.Width / 2; pinned.Y = ccy - pinned.Height / 2;
+            central.X = pcx - central.Width / 2; central.Y = pcy - central.Height / 2;
         }
 
         /// <summary>One random scatter: slots placed one by one, then each window given the slot nearest its real position.</summary>
@@ -129,7 +149,7 @@ namespace WindowScatter
         /// maximized window a tiny slot and a small one a huge slot.
         /// </summary>
         /// <returns>The common scale reached (0 if the scatter layout had to be kept as is).</returns>
-        private static double Fill(List<WindowLayout> layouts, Context ctx)
+        private static double Fill(List<WindowLayout> layouts, Context ctx, int pinned = -1)
         {
             const double MaxOfRealSize = 0.8;
             int n = layouts.Count;
@@ -166,7 +186,7 @@ namespace WindowScatter
                         Math.Max(ctx.Padding, Math.Min(ctx.ScreenH - ctx.Padding - h - ctx.LabelSpace, cy[i] - h / 2)),
                         w, h);
                 }
-                return Relax(r, -1, ctx, ctx.FillGap) ? r : null;
+                return Relax(r, pinned, ctx, ctx.FillGap) ? r : null;
             }
 
             // Largest common scale at which everything still fits without overlapping,
@@ -194,6 +214,12 @@ namespace WindowScatter
             double minY = best.Min(r => r.Y), maxY = best.Max(r => r.Y + r.H + ctx.LabelSpace);
             double dx = ctx.Padding + (ctx.AvailableW - (maxX - minX)) / 2 - minX;
             double dy = ctx.Padding + (ctx.AvailableH - (maxY - minY)) / 2 - minY;
+            if (pinned >= 0)
+            {
+                // Rather center the pinned window, as far as the screen edges allow.
+                dx = Math.Clamp(ctx.ScreenW / 2 - best[pinned].CenterX, ctx.Padding - minX, ctx.ScreenW - ctx.Padding - maxX);
+                dy = Math.Clamp(ctx.ScreenH / 2 - best[pinned].CenterY, ctx.Padding - minY, ctx.ScreenH - ctx.Padding - maxY);
+            }
             for (int i = 0; i < n; i++)
             {
                 layouts[i].X = best[i].X + dx;
