@@ -11,6 +11,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Generated from AppIcon (the tray icon) by scripts/make-icon.cs. -->
+    <ApplicationIcon>Assets\WindowScatter.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>3.2.0</Version>
     <Product>WindowScatter</Product>
@@ -28,6 +30,7 @@
     <!-- The test project lives under tests/; keep it out of this compilation. -->
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
+    <Compile Remove="scripts\**" />
     <Page Remove="tests\**" />
   </ItemGroup>
 

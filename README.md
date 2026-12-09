@@ -195,6 +195,7 @@ WindowScatter/
 ├── KeyboardHook.cs                # Global hotkey + overlay keys (low-level hook on its own thread)
 ├── HotCornerManager.cs            # Hot corner polling
 ├── TrayIcon.cs                    # Notification-area icon and menu
+├── AppIcon.cs                     # The icon, drawn in code (tray, windows, and Assets/WindowScatter.ico for the exe)
 ├── SettingsWindow.xaml / .cs      # Settings window (tray menu > Settings..., or --settings)
 ├── UpdateChecker.cs               # Daily check of GitHub's latest release
 ├── PerformanceBoost.cs            # Priority / timer / working-set tweaks while open
@@ -205,6 +206,7 @@ WindowScatter/
 ├── Log.cs                         # %LOCALAPPDATA%\WindowScatter\log.txt
 ├── Win32Interop.cs                # P/Invoke declarations
 ├── tests/WindowScatter.Tests/     # xUnit tests: layout, settings, hotkeys
+├── scripts/make-icon.cs           # Regenerates Assets/WindowScatter.ico: dotnet run --file scripts/make-icon.cs
 ├── scripts/publish.ps1            # Builds both release zips and the winget manifests
 ├── scripts/winget-manifests.ps1   # Writes the winget manifests for a version
 ├── scripts/monitor-lag.ps1        # Animation timing probe (WINDOWSCATTER_FRAMELOG)

@@ -21,6 +21,7 @@ namespace WindowScatter
         {
             this.apply = apply;
             InitializeComponent();
+            Icon = AppIcon.WindowIcon(); // same picture as the tray icon, in the title bar and taskbar
             Load(current);
             loaded = true;
             UpdateLabels();

@@ -1,8 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using Forms = System.Windows.Forms;
 
 namespace WindowScatter
@@ -28,7 +26,7 @@ namespace WindowScatter
         public TrayIcon(Action onScatter, Action onSettings, Action<Action<AppSettings>> updateSettings, Action onExit)
         {
             this.updateSettings = updateSettings;
-            image = CreateIcon();
+            image = AppIcon.ToIcon(Forms.SystemInformation.SmallIconSize);
 
             var menu = new Forms.ContextMenuStrip();
 
@@ -166,49 +164,6 @@ namespace WindowScatter
                 Log.Error($"Opening {path}", ex);
             }
         }
-
-        /// <summary>Draws a small "scattered windows" glyph so the icon is recognisable.</summary>
-        private static Icon CreateIcon()
-        {
-            using var bmp = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-                DrawWindow(g, new RectangleF(1, 3, 17, 13), Color.FromArgb(255, 77, 163, 255));
-                DrawWindow(g, new RectangleF(14, 1, 17, 12), Color.FromArgb(255, 255, 159, 67));
-                DrawWindow(g, new RectangleF(7, 16, 19, 14), Color.FromArgb(255, 72, 207, 133));
-            }
-            IntPtr h = bmp.GetHicon();
-            try
-            {
-                return (Icon)Icon.FromHandle(h).Clone();
-            }
-            finally
-            {
-                DestroyIcon(h);
-            }
-        }
-
-        private static void DrawWindow(Graphics g, RectangleF r, Color color)
-        {
-            using var path = new GraphicsPath();
-            float rad = 3;
-            path.AddArc(r.X, r.Y, rad * 2, rad * 2, 180, 90);
-            path.AddArc(r.Right - rad * 2, r.Y, rad * 2, rad * 2, 270, 90);
-            path.AddArc(r.Right - rad * 2, r.Bottom - rad * 2, rad * 2, rad * 2, 0, 90);
-            path.AddArc(r.X, r.Bottom - rad * 2, rad * 2, rad * 2, 90, 90);
-            path.CloseFigure();
-            using var fill = new SolidBrush(color);
-            using var outline = new Pen(Color.FromArgb(200, 20, 20, 20), 1.2f);
-            g.FillPath(fill, path);
-            g.DrawPath(outline, path);
-            using var bar = new SolidBrush(Color.FromArgb(120, 255, 255, 255));
-            g.FillRectangle(bar, r.X + 2, r.Y + 2, r.Width - 4, 2.5f);
-        }
-
-        [DllImport("user32.dll")]
-        private static extern bool DestroyIcon(IntPtr hIcon);
 
         public void Dispose()
         {
