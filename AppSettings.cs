@@ -9,6 +9,9 @@ namespace WindowScatter
     public class AppSettings
     {
         public string Hotkey { get; set; } = "Win+W";
+
+        /// <summary>Shows only the windows of the app you're in; "" turns it off.</summary>
+        public string AppWindowsHotkey { get; set; } = "Win+Shift+W";
         public bool EnableHotCorners { get; set; } = true;
         public string HotCornerPosition { get; set; } = "TopLeft";
         public int HotCornerDelay { get; set; } = 500;
@@ -171,6 +174,17 @@ namespace WindowScatter
                 Log.Info($"Invalid hotkey '{Hotkey}', falling back to Win+W");
                 Hotkey = "Win+W";
             }
+
+            AppWindowsHotkey = AppWindowsHotkey?.Trim() ?? "";
+            if (AppWindowsHotkey.Length > 0 && !HotkeyParser.TryParse(AppWindowsHotkey, out _))
+            {
+                Log.Info($"Invalid AppWindowsHotkey '{AppWindowsHotkey}', turning it off");
+                AppWindowsHotkey = "";
+            }
+            if (AppWindowsHotkey.Length > 0 && HotkeyParser.TryParse(AppWindowsHotkey, out var appKey)
+                && HotkeyParser.TryParse(Hotkey, out var mainKey)
+                && appKey.Modifiers == mainKey.Modifiers && appKey.VirtualKeyCode == mainKey.VirtualKeyCode)
+                AppWindowsHotkey = ""; // same as the main hotkey
 
             string? corner = Array.Find(CornerNames, c => string.Equals(c, HotCornerPosition?.Trim(), StringComparison.OrdinalIgnoreCase));
             HotCornerPosition = corner ?? "TopLeft";

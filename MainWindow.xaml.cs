@@ -56,6 +56,7 @@ namespace WindowScatter
         private string filter = string.Empty;
         private IntPtr previousForeground;
         private IntPtr startedFrom; // the active window when the overview opened
+        private string? appFilter; // current-app mode: only this process's windows
 
         // Desktop background opacity, animated between 255 and the dim level.
         private volatile byte desktopOpacity = 255;
@@ -77,7 +78,7 @@ namespace WindowScatter
             watcher.ForegroundChanged += OnForegroundChanged;
 
             keyboardHook = new KeyboardHook(HotkeyParser.Parse(settings.Hotkey));
-            keyboardHook.HotkeyPressed += () => Dispatcher.BeginInvoke(new Action(Toggle));
+            keyboardHook.HotkeyPressed += app => Dispatcher.BeginInvoke(new Action(() => Toggle(app)));
             keyboardHook.OverlayKey += (vk, shift) => Dispatcher.BeginInvoke(new Action(() => HandleOverlayKey(vk, shift)));
             if (!keyboardHook.IsInstalled)
                 Log.Info("Keyboard hook unavailable; hotkey disabled, overlay keys handled by WPF");
@@ -99,7 +100,7 @@ namespace WindowScatter
             });
 
             tray = new TrayIcon(
-                onScatter: () => Dispatcher.BeginInvoke(new Action(Toggle)),
+                onScatter: () => Dispatcher.BeginInvoke(new Action(() => Toggle())),
                 updateSettings: UpdateSettings,
                 onExit: () => Application.Current.Shutdown());
 
@@ -157,6 +158,7 @@ namespace WindowScatter
         private void ApplySettings()
         {
             keyboardHook.Hotkey = HotkeyParser.Parse(settings.Hotkey);
+            keyboardHook.AppHotkey = HotkeyParser.TryParse(settings.AppWindowsHotkey, out var appKey) ? appKey : null;
             hotCorners.Refresh();
             if (thumbs != null && state != OverlayState.Hidden)
                 thumbs.SetHighlightColor(settings.ResolveHighlightColor());
@@ -228,13 +230,24 @@ namespace WindowScatter
             settings.CenterActiveWindow ? windows.Find(w => w.Handle == startedFrom) : null;
 
         /// <summary>Hotkey, tray click and --toggle: open when hidden, otherwise dismiss.</summary>
-        public void Toggle()
+        public void Toggle(bool currentAppOnly = false)
         {
-            if (state == OverlayState.Hidden) Open();
+            if (state == OverlayState.Hidden) Open(currentAppOnly);
             else Dismiss(null);
         }
 
-        private async void Open()
+        /// <summary>
+        /// The process whose windows the current-app mode shows: the active window's.
+        /// Null (show everything) when the desktop or a window we don't list is active.
+        /// </summary>
+        private static string? ActiveAppProcess(List<WindowInfo> windows)
+        {
+            IntPtr fg = GetForegroundWindow();
+            var active = windows.Find(w => w.Handle == fg);
+            return active?.ProcessName is { Length: > 0 } name ? name : null;
+        }
+
+        private async void Open(bool currentAppOnly = false)
         {
             if (state != OverlayState.Hidden || shuttingDown) return;
             state = OverlayState.Opening;
@@ -249,6 +262,9 @@ namespace WindowScatter
                 if (dpiScale <= 0) dpiScale = 1.0;
 
                 var windows = enumerator.EnumerateVisibleWindows(monitor);
+                appFilter = currentAppOnly ? ActiveAppProcess(windows) : null;
+                if (appFilter != null)
+                    windows = windows.FindAll(w => w.ProcessName == appFilter);
                 if (windows.Count == 0)
                 {
                     state = OverlayState.Hidden;
@@ -428,6 +444,7 @@ namespace WindowScatter
                 int room = WindowEnumerator.MaxWindows - thumbs.Thumbs.Count;
                 var fresh = room <= 0 ? new List<WindowInfo>() : enumerator.EnumerateVisibleWindows(monitor)
                     .Where(w => !thumbs.Contains(w.Handle))
+                    .Where(w => appFilter == null || w.ProcessName == appFilter)
                     .Take(room)
                     .ToList(); // top of the Z-order first
                 if (fresh.Count == 0)
@@ -705,6 +722,7 @@ namespace WindowScatter
             decorationsHidden = false;
             filter = string.Empty;
             previousForeground = startedFrom = IntPtr.Zero;
+            appFilter = null;
             boost.Exit();
             state = OverlayState.Hidden;
         }

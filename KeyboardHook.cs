@@ -33,15 +33,16 @@ namespace WindowScatter
         private LowLevelKeyboardProc? proc; // keep the delegate alive
         private IntPtr hookId;
         private uint threadId;
-        private bool hotkeyKeyHeld;
+        private int heldVk; // hotkey key we swallowed the key-down of, until its key-up
 
         private volatile HotkeyParser hotkey;
+        private volatile HotkeyParser? appHotkey;
 
         /// <summary>While true, navigation/typing keys are swallowed and routed to <see cref="OverlayKey"/>.</summary>
         public volatile bool CaptureOverlayKeys;
 
-        /// <summary>Raised on the hook thread. Handlers must not block.</summary>
-        public event Action? HotkeyPressed;
+        /// <summary>Raised on the hook thread (true for the current-app hotkey). Handlers must not block.</summary>
+        public event Action<bool>? HotkeyPressed;
 
         /// <summary>Raised on the hook thread with (virtual key, shift held).</summary>
         public event Action<int, bool>? OverlayKey;
@@ -60,6 +61,13 @@ namespace WindowScatter
         {
             get => hotkey;
             set => hotkey = value;
+        }
+
+        /// <summary>Shows only the current app's windows; null = off.</summary>
+        public HotkeyParser? AppHotkey
+        {
+            get => appHotkey;
+            set => appHotkey = value;
         }
 
         private void ThreadMain()
@@ -107,33 +115,24 @@ namespace WindowScatter
                 bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
                 int vk = (int)kb.vkCode;
-                var hk = hotkey;
 
-                if (vk == hk.VirtualKeyCode)
+                if (vk == heldVk)
                 {
-                    if (down)
+                    // Swallow auto-repeat so holding the hotkey doesn't toggle repeatedly,
+                    // and the key-up of a key-down we swallowed.
+                    if (up) heldVk = 0;
+                    if (up || down) return (IntPtr)1;
+                }
+                else if (down && (Matches(hotkey, vk, out bool app) || Matches(appHotkey, vk, out app)))
+                {
+                    heldVk = vk;
+                    if (CurrentModifiers().HasFlag(HotkeyModifiers.Win))
                     {
-                        // Swallow auto-repeat so holding the hotkey doesn't toggle repeatedly.
-                        if (hotkeyKeyHeld)
-                            return (IntPtr)1;
-
-                        if (CurrentModifiers() == hk.Modifiers)
-                        {
-                            hotkeyKeyHeld = true;
-                            if (hk.Modifiers.HasFlag(HotkeyModifiers.Win))
-                            {
-                                keybd_event(MaskKey, 0, 0, InjectedMarker);
-                                keybd_event(MaskKey, 0, KEYEVENTF_KEYUP, InjectedMarker);
-                            }
-                            HotkeyPressed?.Invoke();
-                            return (IntPtr)1;
-                        }
+                        keybd_event(MaskKey, 0, 0, InjectedMarker);
+                        keybd_event(MaskKey, 0, KEYEVENTF_KEYUP, InjectedMarker);
                     }
-                    else if (up && hotkeyKeyHeld)
-                    {
-                        hotkeyKeyHeld = false;
-                        return (IntPtr)1;
-                    }
+                    HotkeyPressed?.Invoke(app);
+                    return (IntPtr)1;
                 }
 
                 if (CaptureOverlayKeys && IsOverlayKey(vk) && OverlayHasFocus())
@@ -154,6 +153,12 @@ namespace WindowScatter
             }
 
             return CallNextHookEx(hookId, nCode, wParam, lParam);
+        }
+
+        private bool Matches(HotkeyParser? hk, int vk, out bool isAppHotkey)
+        {
+            isAppHotkey = hk != null && ReferenceEquals(hk, appHotkey);
+            return hk != null && hk.VirtualKeyCode == vk && CurrentModifiers() == hk.Modifiers;
         }
 
         private static readonly uint OwnProcessId = (uint)Environment.ProcessId;

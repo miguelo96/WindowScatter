@@ -23,6 +23,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Close windows from the overview**: middle-click a thumbnail (or press Delete). If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
 - **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner. Flick into the corner again while the overview is up to go back to the window you started from
 - **Configurable hotkey** (default `Win+W`); press it again to close the overview
+- **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows
 - **Live settings**: edits to `settings.json` apply immediately, no restart
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
 - **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu)
@@ -82,6 +83,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 ```json
 {
   "Hotkey": "Win+W",
+  "AppWindowsHotkey": "Win+Shift+W",
   "EnableHotCorners": true,
   "HotCornerPosition": "TopLeft",
   "HotCornerDelay": 500,
@@ -101,6 +103,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `Hotkey` | string | `"Win+W"` | Keyboard shortcut to open/close the overview. Modifiers: `Win`, `Ctrl`, `Alt`, `Shift` |
+| `AppWindowsHotkey` | string | `"Win+Shift+W"` | Shows only the windows of the app you're in (all your Firefox windows, say). `""` turns it off |
 | `EnableHotCorners` | bool | `true` | Whether moving the cursor to a screen corner opens the overview |
 | `HotCornerPosition` | string | `"TopLeft"` | `TopLeft`, `TopRight`, `BottomLeft` or `BottomRight` |
 | `HotCornerDelay` | int | `500` | Milliseconds the cursor must stay in the corner |

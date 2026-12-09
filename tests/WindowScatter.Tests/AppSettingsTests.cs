@@ -56,6 +56,17 @@ public class AppSettingsTests
         Assert.Equal("White", s.HighlightColor);
     }
 
+    [Theory]
+    [InlineData("Win+Shift+W", "Win+Shift+W")]
+    [InlineData(" Ctrl+Alt+A ", "Ctrl+Alt+A")]
+    [InlineData("", "")]
+    [InlineData("Win+Nope", "")]   // invalid: off, unlike the main hotkey
+    [InlineData("Win+W", "")]      // same as the main hotkey: off
+    public void App_hotkey_is_validated(string text, string expected)
+    {
+        Assert.Equal(expected, new AppSettings { AppWindowsHotkey = text }.Normalize().AppWindowsHotkey);
+    }
+
     [Fact]
     public void Unknown_background_style_means_dim()
     {
