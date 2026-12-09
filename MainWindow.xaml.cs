@@ -331,6 +331,10 @@ namespace WindowScatter
                 thumbs.SetRoundedCorners(settings.RoundedCorners, settings.CornerRadius);
                 if (desktop.Capture(hwnd, monitor, compositor: thumbs.Compositor))
                 {
+                    // The desktop came out a plain DWM thumbnail after all: it would cover
+                    // rounded thumbnails, so this time they're plain (square) ones too.
+                    if (thumbs.Compositor != null && !desktop.IsComposed)
+                        thumbs.SetRoundedCorners(false, settings.CornerRadius);
                     wallpaper.Clear();
                     if (settings.BlurBackground && backdrop.Prepare(monitor, heightPx, dpiScale))
                     {

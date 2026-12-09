@@ -23,6 +23,9 @@ namespace WindowScatter
 
         public bool IsActive => thumbnail != IntPtr.Zero || composed != null;
 
+        /// <summary>Captured as a composition visual (see the class remarks).</summary>
+        public bool IsComposed => composed != null;
+
         /// <summary>
         /// Registers the desktop thumbnail for the given monitor (physical px), or
         /// only its bottom <paramref name="bottomRows"/> rows. Returns false if unavailable.

@@ -23,9 +23,10 @@ namespace WindowScatter
     /// same as a DWM thumbnail drawn at that size.
     ///
     /// The visuals hang off a "topmost" composition target on the overlay, drawn
-    /// above the overlay's own content and its DWM thumbnail of the desktop. If any of
-    /// this is unavailable, <see cref="TryCreate"/> or <see cref="Add"/> return null
-    /// and the app uses plain DWM thumbnails.
+    /// above the overlay's own WPF content but below any plain DWM thumbnail on it;
+    /// so with rounded corners the desktop background is one of these visuals too
+    /// (the bottom one). If any of this is unavailable, <see cref="TryCreate"/> or
+    /// <see cref="Add"/> return null and the app uses plain DWM thumbnails.
     ///
     /// Called from the UI thread and the animation thread: every call takes the lock.
     /// COM objects are used through raw vtable pointers (no RCWs, so no apartment
