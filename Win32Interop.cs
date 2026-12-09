@@ -251,6 +251,8 @@ namespace WindowScatter
 
         internal const uint GA_ROOT = 2;
         internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        internal const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+        internal const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
         internal const uint EVENT_OBJECT_DESTROY = 0x8001;
         internal const uint EVENT_OBJECT_SHOW = 0x8002;
         internal const uint EVENT_OBJECT_HIDE = 0x8003;

@@ -488,7 +488,8 @@ namespace WindowScatter
                 foreach (var t in thumbs.Thumbs.ToArray())
                 {
                     IntPtr h = t.WindowHandle;
-                    if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h)) continue;
+                    // Minimized counts as gone (its thumbnail would be blank); restored, it comes back as a new one.
+                    if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h) && !IsIconic(h)) continue;
                     RemoveThumb(t);
                     removed = true;
                 }
@@ -646,6 +647,13 @@ namespace WindowScatter
         private void OnForegroundChanged(IntPtr h)
         {
             if (state != OverlayState.Open || h == hwnd || watcher.WasJustShown(h)) return;
+            if (watcher.WindowJustMinimized)
+            {
+                // Windows handed the focus on after a window minimized itself; the
+                // user didn't pick this window, so keep the overview (and the keys).
+                ForceForegroundWindow(hwnd);
+                return;
+            }
 
             var thumb = thumbs.Thumbs.FirstOrDefault(t => t.WindowHandle == h);
             if (thumb != null)
@@ -784,7 +792,7 @@ namespace WindowScatter
             // Current-app mode: the other windows come back out of the middle.
             foreach (var t in thumbs.Backstage.ToList())
             {
-                if (IsWindow(t.WindowHandle) && IsWindowVisible(t.WindowHandle) && !IsCloaked(t.WindowHandle))
+                if (IsWindow(t.WindowHandle) && IsWindowVisible(t.WindowHandle) && !IsCloaked(t.WindowHandle) && !IsIconic(t.WindowHandle))
                     t.Opacity = 255;
                 else
                     thumbs.DropBackstage(t);

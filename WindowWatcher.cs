@@ -8,7 +8,7 @@ namespace WindowScatter
 {
     /// <summary>
     /// While the overlay is open, notices top-level windows of other processes
-    /// being shown, hidden, cloaked or destroyed, and raises <see cref="Changed"/>
+    /// being shown, hidden, cloaked, minimized, restored or destroyed, and raises <see cref="Changed"/>
     /// (debounced, on the UI thread) so the overview can add or drop thumbnails.
     ///
     /// A second, later check follows each burst: apps often show a window and
@@ -23,12 +23,17 @@ namespace WindowScatter
         private readonly WinEventDelegate callback; // must outlive the hooks
         private readonly DispatcherTimer first;
         private readonly DispatcherTimer followUp;
-        private IntPtr showHideHook, cloakHook, foregroundHook;
+        private IntPtr showHideHook, cloakHook, foregroundHook, minimizeHook;
 
         // Windows that appeared recently, so activating one of those (a newly opened
         // window) isn't mistaken for the user switching to it from the taskbar.
         private readonly Dictionary<IntPtr, long> shownAt = new Dictionary<IntPtr, long>();
         private static readonly long RecentTicks = Stopwatch.Frequency * 3;
+
+        // When a window minimizes, Windows activates the next one in the Z-order:
+        // that activation is no sign the user switched windows.
+        private long minimizedAt;
+        private static readonly long MinimizeTicks = Stopwatch.Frequency / 2;
 
         public event Action? Changed;
 
@@ -54,6 +59,8 @@ namespace WindowScatter
             showHideHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, IntPtr.Zero, callback, 0, 0, flags);
             cloakHook = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, IntPtr.Zero, callback, 0, 0, flags);
             foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, callback, 0, 0, flags);
+            // Win+D, or a window minimizing itself: a minimized window's thumbnail is blank.
+            minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, callback, 0, 0, flags);
             if (showHideHook == IntPtr.Zero)
                 Log.Info("SetWinEventHook failed; windows opened while the overlay is up won't appear");
         }
@@ -63,14 +70,19 @@ namespace WindowScatter
             if (showHideHook != IntPtr.Zero) UnhookWinEvent(showHideHook);
             if (cloakHook != IntPtr.Zero) UnhookWinEvent(cloakHook);
             if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
-            showHideHook = cloakHook = foregroundHook = IntPtr.Zero;
+            if (minimizeHook != IntPtr.Zero) UnhookWinEvent(minimizeHook);
+            showHideHook = cloakHook = foregroundHook = minimizeHook = IntPtr.Zero;
             shownAt.Clear();
+            minimizedAt = 0;
             first.Stop();
             followUp.Stop();
         }
 
         public bool WasJustShown(IntPtr hwnd) =>
             shownAt.TryGetValue(hwnd, out long t) && Stopwatch.GetTimestamp() - t < RecentTicks;
+
+        /// <summary>A window was minimized a moment ago (see <see cref="minimizedAt"/>).</summary>
+        public bool WindowJustMinimized => minimizedAt != 0 && Stopwatch.GetTimestamp() - minimizedAt < MinimizeTicks;
 
         private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
         {
@@ -88,6 +100,8 @@ namespace WindowScatter
 
             if (eventType == EVENT_OBJECT_SHOW || eventType == EVENT_OBJECT_UNCLOAKED)
                 shownAt[hwnd] = Stopwatch.GetTimestamp();
+            if (eventType == EVENT_SYSTEM_MINIMIZESTART)
+                minimizedAt = Stopwatch.GetTimestamp();
 
             // Restart both timers: settle after the burst of events, then look again.
             first.Stop();
