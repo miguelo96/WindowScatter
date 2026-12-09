@@ -676,29 +676,30 @@ namespace WindowScatter
         }
 
         /// <summary>
-        /// Windows closed and nothing new opened: the rest move to where a fresh
-        /// overview of just them would put them, growing into the space they left.
+        /// Windows closed and nothing new opened: the rest move and grow into the
+        /// space they left, keeping their arrangement.
         /// </summary>
         private void FillFreedSpace()
         {
             var current = thumbs.Thumbs.ToList();
-            var windows = current.Select(t => t.Window).Reverse().ToList(); // top of the Z-order first
-            var layouts = WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(windows));
-            var byWindow = layouts.ToDictionary(l => l.Window);
-            var rects = current.Select(t => byWindow.TryGetValue(t.Window, out var l) ? new ThumbRect(l.X, l.Y, l.Width, l.Height) : t.Slot).ToArray();
+            var rects = WindowLayoutCalculator.Regrow(current.Select(t => (t.Window, t.Slot)).ToList(),
+                monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
             bool anyMoved = false;
-            for (int i = 0; i < current.Count; i++)
+            if (rects != null)
             {
-                var t = current[i];
-                var r = rects[i];
-                bool moved = Math.Abs(r.X - t.Slot.X) > 0.5 || Math.Abs(r.Y - t.Slot.Y) > 0.5 || Math.Abs(r.W - t.Slot.W) > 0.5;
-                t.Slot = r;
-                if (!moved) continue;
-                anyMoved = true;
-                // Its title, ring and hit target follow once it has moved.
-                thumbs.HideLabel(t);
-                t.ClickTarget.IsHitTestVisible = false;
-                if (ReferenceEquals(t, selected)) thumbs.SetSelected(null);
+                for (int i = 0; i < current.Count; i++)
+                {
+                    var t = current[i];
+                    var r = rects[i];
+                    bool moved = Math.Abs(r.X - t.Slot.X) > 0.5 || Math.Abs(r.Y - t.Slot.Y) > 0.5 || Math.Abs(r.W - t.Slot.W) > 0.5;
+                    t.Slot = r;
+                    if (!moved) continue;
+                    anyMoved = true;
+                    // Its title, ring and hit target follow once it has moved.
+                    thumbs.HideLabel(t);
+                    t.ClickTarget.IsHitTestVisible = false;
+                    if (ReferenceEquals(t, selected)) thumbs.SetSelected(null);
+                }
             }
             if (!anyMoved)
             {

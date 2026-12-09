@@ -231,6 +231,31 @@ namespace WindowScatter
         }
 
         /// <summary>
+        /// After windows have closed while the overlay is up: keeps the remaining
+        /// thumbnails' arrangement but lets them grow together into the freed space
+        /// (the same fill step as a fresh layout), then centers them again. So closing
+        /// all but two of thirty windows leaves two big thumbnails, not two tiny ones
+        /// far apart.
+        /// </summary>
+        /// <returns>New monitor-relative rects in the same order, or null if nothing fits.</returns>
+        public static ThumbRect[]? Regrow(IReadOnlyList<(WindowInfo window, ThumbRect slot)> current,
+            ThumbRect area, double dpiScale, bool reserveLabelSpace)
+        {
+            if (current.Count == 0) return null;
+            var ctx = MakeContext(area, dpiScale, reserveLabelSpace);
+            var layouts = current.Select(c => new WindowLayout
+            {
+                Window = c.window,
+                X = c.slot.X - ctx.OriginX,
+                Y = c.slot.Y - ctx.OriginY,
+                Width = c.slot.W,
+                Height = c.slot.H,
+            }).ToList();
+            if (Fill(layouts, ctx) <= 0) return null;
+            return layouts.Select(l => new ThumbRect(l.X + ctx.OriginX, l.Y + ctx.OriginY, l.Width, l.Height)).ToArray();
+        }
+
+        /// <summary>
         /// Makes room for one more window (opened while the overlay is up). The new
         /// thumbnail gets the same scale as the others and goes near where the window
         /// really is; thumbnails in the way are nudged aside rather than the new one
