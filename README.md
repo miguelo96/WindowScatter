@@ -37,12 +37,28 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 ## Requirements
 
 - Windows 10 or Windows 11
-- Nothing else for the release zip (it's self-contained)
+- Nothing else for the regular release zip (it's self-contained)
+- The small `-framework-dependent` zip needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) (Windows offers to download it the first time if it's missing)
 - To build from source: the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) or newer
 
 ---
 
 ## Getting Started
+
+### Install
+
+With [winget](https://learn.microsoft.com/windows/package-manager/winget/):
+
+```powershell
+winget install miguelo96.WindowScatter
+```
+
+Or download a zip from [Releases](https://github.com/miguelo96/WindowScatter/releases), unzip it anywhere and run `WindowScatter.exe`:
+
+| Zip | Size | Needs |
+|---|---|---|
+| `WindowScatter-vX.zip` | ~60 MB | Nothing |
+| `WindowScatter-vX-framework-dependent.zip` | ~0.3 MB | .NET 10 Desktop Runtime |
 
 ### Build from source
 
@@ -56,7 +72,7 @@ dotnet test tests/WindowScatter.Tests
 
 Or open `WindowScatter.slnx` in Visual Studio 2026 and hit Run.
 
-Or just download the zip folder on releases and run WindowScatter.exe.
+To make the release zips and the winget manifests: `./scripts/publish.ps1` (version from the csproj, or `-Version 3.2.0`). The zips land in `artifacts/`, the manifests in `packaging/winget/`.
 
 ### Run
 
