@@ -43,7 +43,15 @@ namespace WindowScatter
         private static readonly Geometry CrossGeometry = Geometry.Parse("M1,1 L9,9 M9,1 L1,9"); // 1 px margin so the 2 px stroke is inside the measured box and centers exactly
 
         // Selection ring around a thumbnail (the close button sits on its corner).
-        private const double RingGap = 6, RingThickness = 3, RingRadius = 9;
+        private const double RingGap = 6, RingThickness = 3, SquareRingRadius = 9;
+        private double ringRadius = SquareRingRadius;
+
+        // Rounded corners: Windows 11's own window radius.
+        private const double CornerRadiusDip = 8;
+        private bool roundedCorners;
+        private bool compositorTried;
+        private ThumbnailCompositor? compositor;
+        private static volatile float cornerRadiusPx; // read by PushToDwm on the animation thread
 
         public event Action<WindowThumb, MouseButton>? ThumbClicked;
         public event Action<WindowThumb>? ThumbHovered;
@@ -68,9 +76,7 @@ namespace WindowScatter
         public void DropBackstage(WindowThumb thumb)
         {
             if (!backstage.Remove(thumb)) return;
-            IntPtr h = thumb.ThumbnailHandle;
-            thumb.ThumbnailHandle = IntPtr.Zero;
-            if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
+            Unregister(thumb);
         }
 
         static ThumbnailManager()
@@ -97,6 +103,7 @@ namespace WindowScatter
         {
             this.dpiScale = dpiScale <= 0 ? 1.0 : dpiScale;
             this.showTitles = showTitles;
+            cornerRadiusPx = (float)(CornerRadiusDip * this.dpiScale);
 
             foreach (var layout in layoutsBottomToTop)
                 Add(layout);
@@ -109,7 +116,8 @@ namespace WindowScatter
         public WindowThumb? Add(WindowLayout layout, ThumbRect? start = null, byte? startOpacity = null)
         {
             var win = layout.Window;
-            if (DwmRegisterThumbnail(ownerHwnd, win.Handle, out IntPtr handle) != 0 || handle == IntPtr.Zero)
+            var (handle, composed) = RegisterThumbnail(win);
+            if (handle == IntPtr.Zero)
                 return null;
 
             var original = new ThumbRect(win.FrameRect.Left, win.FrameRect.Top, win.FrameRect.Width, win.FrameRect.Height);
@@ -117,6 +125,7 @@ namespace WindowScatter
             {
                 Window = win,
                 ThumbnailHandle = handle,
+                Composed = composed,
                 Original = original,
                 Current = start ?? original,
                 Slot = new ThumbRect(layout.X, layout.Y, layout.Width, layout.Height),
@@ -154,7 +163,7 @@ namespace WindowScatter
             thumb.Highlight = new Border
             {
                 BorderThickness = new Thickness(RingThickness),
-                CornerRadius = new CornerRadius(RingRadius),
+                CornerRadius = new CornerRadius(ringRadius),
                 Opacity = 0,
             };
             StyleHighlight(thumb.Highlight);
@@ -282,7 +291,7 @@ namespace WindowScatter
 
             // Centered on the ring's rounded top-right corner: the point of the arc
             // (along the middle of its stroke) at 45 degrees.
-            double arc = RingRadius - RingThickness / 2;
+            double arc = ringRadius - RingThickness / 2;
             double inset = RingThickness / 2 + arc * (1 - Math.Sqrt(0.5));
             double cx = x + w + RingGap - inset - CloseSize / 2, cy = y - RingGap + inset - CloseSize / 2;
             // Whole device pixels, so the disc and the × anti-alias the same on every side.
@@ -295,8 +304,9 @@ namespace WindowScatter
         }
 
         /// <summary>
-        /// Sends the thumbnail's current rect/opacity to DWM. Thread-safe: called
-        /// from the animation thread every frame.
+        /// Sends the thumbnail's current rect/opacity to DWM (or, for a rounded one,
+        /// to its composition visual). Thread-safe: called from the animation thread
+        /// every frame.
         /// </summary>
         public static void PushToDwm(WindowThumb thumb, byte? opacityOverride = null)
         {
@@ -304,6 +314,17 @@ namespace WindowScatter
             if (handle == IntPtr.Zero) return;
 
             var r = thumb.Current;
+            if (thumb.Composed is { } composed)
+            {
+                // Square while it lies over its window (maximized and fullscreen windows
+                // have square corners, so round ones would show slivers of what's
+                // behind), rounding in as it shrinks: fully round at 80% of the window.
+                double shrink = thumb.Original.W > 0 ? 1 - r.W / thumb.Original.W : 1;
+                float radius = cornerRadiusPx * (float)Math.Clamp(shrink / 0.2, 0, 1);
+                ThumbnailCompositor.Instance?.Update(composed, r, opacityOverride ?? thumb.Opacity, radius);
+                return;
+            }
+
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
                 dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
@@ -317,6 +338,43 @@ namespace WindowScatter
             props.rcDestination.Right = (int)Math.Round(r.X + r.W);
             props.rcDestination.Bottom = (int)Math.Round(r.Y + r.H);
             DwmUpdateThumbnailProperties(handle, ref props);
+        }
+
+        /// <summary>
+        /// Rounded corners on or off; takes effect for thumbnails registered from now
+        /// on (the next time the overview opens). Off, or if this Windows can't do
+        /// them, thumbnails are plain DWM thumbnails with square corners.
+        /// </summary>
+        public void SetRoundedCorners(bool on)
+        {
+            if (on && !compositorTried)
+            {
+                compositorTried = true;
+                compositor = ThumbnailCompositor.TryCreate(ownerHwnd);
+            }
+            roundedCorners = on && compositor != null;
+            ringRadius = roundedCorners ? CornerRadiusDip + RingGap : SquareRingRadius;
+        }
+
+        /// <summary>Where rounded thumbnails go, or null while they're off (or unavailable).</summary>
+        public ThumbnailCompositor? Compositor => roundedCorners ? compositor : null;
+
+        /// <summary>A rounded composition thumbnail if enabled and possible, else a plain DWM one.</summary>
+        private (IntPtr handle, ThumbnailCompositor.Entry? composed) RegisterThumbnail(WindowInfo source)
+        {
+            if (roundedCorners && compositor?.Add(source.Handle, source.SourceRect) is { } e)
+                return (e.Thumbnail, e);
+            return DwmRegisterThumbnail(ownerHwnd, source.Handle, out IntPtr h) == 0 && h != IntPtr.Zero ? (h, null) : (IntPtr.Zero, null);
+        }
+
+        private static void Unregister(WindowThumb thumb)
+        {
+            var composed = thumb.Composed;
+            IntPtr h = thumb.ThumbnailHandle;
+            thumb.ThumbnailHandle = IntPtr.Zero;
+            thumb.Composed = null;
+            if (composed != null) ThumbnailCompositor.Instance?.Remove(composed);
+            else if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
         }
 
         /// <summary>Enables or disables hit targets (off while animating).</summary>
@@ -380,6 +438,11 @@ namespace WindowScatter
             if (!thumbs.Remove(thumb)) return;
             thumbs.Add(thumb);
 
+            if (thumb.Composed is { } composed)
+            {
+                compositor?.BringToFront(composed);
+                return;
+            }
             IntPtr old = thumb.ThumbnailHandle;
             if (DwmRegisterThumbnail(ownerHwnd, thumb.WindowHandle, out IntPtr fresh) == 0 && fresh != IntPtr.Zero)
             {
@@ -392,9 +455,7 @@ namespace WindowScatter
         public void Remove(WindowThumb thumb)
         {
             if (!thumbs.Remove(thumb)) return;
-            IntPtr h = thumb.ThumbnailHandle;
-            thumb.ThumbnailHandle = IntPtr.Zero;
-            if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
+            Unregister(thumb);
             RemoveElements(thumb);
         }
 
@@ -410,11 +471,7 @@ namespace WindowScatter
         public void Clear()
         {
             foreach (var t in thumbs.Concat(backstage))
-            {
-                IntPtr h = t.ThumbnailHandle;
-                t.ThumbnailHandle = IntPtr.Zero;
-                if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
-            }
+                Unregister(t);
             thumbs.Clear();
             backstage.Clear();
             hitCanvas.Children.Clear();

@@ -18,6 +18,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Live wallpapers keep playing**: Wallpaper Engine and Lively pause while a window is maximized; the overview keeps them animating behind the thumbnails
 - **Dim or blur**: the desktop behind the thumbnails is either darkened or blurred, with adjustable strength (live, so animated wallpapers keep moving under the blur)
 - **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
+- **Rounded corners** on the thumbnails, matching Windows 11's windows (can be turned off)
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
 - **Close windows from the overview**: click the red × on the hovered thumbnail's corner, middle-click it, or press Delete. If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
@@ -112,6 +113,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "ReturnAnimationSpeed": null,
   "HighlightColor": "White",
   "HighlightGlow": true,
+  "RoundedCorners": true,
   "BackgroundDim": 0.35,
   "ShowWindowTitles": true,
   "CenterActiveWindow": true,
@@ -135,6 +137,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `ReturnAnimationSpeed` | double or null | `null` | Duration of the return animation in seconds (0 to 3); `null` uses `AnimationSpeed` |
 | `HighlightColor` | string | `"White"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
 | `HighlightGlow` | bool | `true` | A soft glow of the highlight color around the selection ring |
+| `RoundedCorners` | bool | `true` | Rounded thumbnail corners, like Windows 11's windows. Relies on an undocumented Windows function; where it isn't available the thumbnails stay square |
 | `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |

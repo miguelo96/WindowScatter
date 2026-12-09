@@ -173,6 +173,7 @@ namespace WindowScatter
                     double eased = 1 - Math.Pow(1 - progress, 3); // ease-out cubic
                     double leave = leaveDuration <= 0 ? 1.0 : Math.Min(refreshIndex * period / leaveDuration, 1.0);
 
+                    ThumbnailCompositor.BeginFrame(); // with rounded thumbnails, the whole frame goes out in one commit
                     foreach (var t in thumbs)
                     {
                         if (t.AnimFade == ThumbFade.Out)
@@ -201,6 +202,7 @@ namespace WindowScatter
                         }
                     }
                     onFrame?.Invoke(eased);
+                    ThumbnailCompositor.CommitFrame();
                     work?.Add((Stopwatch.GetTimestamp() - frameStart) * 1000.0 / freq);
 
                     // Blocks until DWM presents this frame.

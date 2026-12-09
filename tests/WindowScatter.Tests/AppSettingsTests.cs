@@ -31,6 +31,13 @@ public class AppSettingsTests
     }
 
     [Fact]
+    public void Rounded_corners_are_on_unless_turned_off()
+    {
+        Assert.True(AppSettings.Parse("{}")!.RoundedCorners);
+        Assert.False(AppSettings.Parse("{ \"RoundedCorners\": false }")!.RoundedCorners);
+    }
+
+    [Fact]
     public void Parses_comments_and_any_case()
     {
         var s = AppSettings.Parse("{ // comment\n \"backgroundstyle\": \"Blur\", \"animationspeed\": \"0.5\" }")!;

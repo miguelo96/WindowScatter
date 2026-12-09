@@ -51,6 +51,9 @@ namespace WindowScatter
         /// <summary>DWM thumbnail handle. Read by the animation thread.</summary>
         public volatile IntPtr ThumbnailHandle;
 
+        /// <summary>Set when the thumbnail is a rounded composition visual (see ThumbnailCompositor).</summary>
+        public volatile ThumbnailCompositor.Entry? Composed;
+
         /// <summary>Where the real window is.</summary>
         public ThumbRect Original;
         /// <summary>Where the thumbnail sits in the overview.</summary>

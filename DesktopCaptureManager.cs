@@ -7,21 +7,28 @@ namespace WindowScatter
     /// Shows the live desktop (wallpaper + icons) as the overlay background via
     /// a DWM thumbnail of the shell's desktop window. It is drawn over a black
     /// window background, so lowering its opacity dims it.
+    ///
+    /// With rounded thumbnails the window thumbnails are composition visuals, which
+    /// DWM draws below the window's own DWM thumbnails; so then the desktop is a
+    /// composition visual too (the first, so the bottom one), or it would cover them.
     /// </summary>
     internal sealed class DesktopCaptureManager
     {
         private IntPtr thumbnail = IntPtr.Zero;
+        private ThumbnailCompositor? compositor;
+        private ThumbnailCompositor.Entry? composed;
         private IntPtr cachedDesktopHwnd = IntPtr.Zero;
         private RECT monitorRect;
         private int bottomRows; // 0: the whole monitor; otherwise only its last rows
 
-        public bool IsActive => thumbnail != IntPtr.Zero;
+        public bool IsActive => thumbnail != IntPtr.Zero || composed != null;
 
         /// <summary>
         /// Registers the desktop thumbnail for the given monitor (physical px), or
         /// only its bottom <paramref name="bottomRows"/> rows. Returns false if unavailable.
+        /// With <paramref name="compositor"/> (rounded thumbnails on), it's added there.
         /// </summary>
-        public bool Capture(IntPtr ownerHwnd, MonitorHelper.MonitorBounds monitor, int bottomRows = 0)
+        public bool Capture(IntPtr ownerHwnd, MonitorHelper.MonitorBounds monitor, int bottomRows = 0, ThumbnailCompositor? compositor = null)
         {
             Cleanup();
             this.bottomRows = bottomRows;
@@ -31,6 +38,25 @@ namespace WindowScatter
 
             IntPtr desktop = GetDesktopWindowHandle();
             if (desktop == IntPtr.Zero) return false;
+
+            if (compositor != null && GetWindowRect(desktop, out RECT deskRect))
+            {
+                monitorRect = new RECT
+                {
+                    Left = monitor.Left - deskRect.Left,
+                    Top = monitor.Top - deskRect.Top,
+                    Right = monitor.Right - deskRect.Left,
+                    Bottom = monitor.Bottom - deskRect.Top,
+                };
+                composed = compositor.Add(desktop, Source());
+                if (composed != null)
+                {
+                    this.compositor = compositor;
+                    SetOpacity(255);
+                    return true;
+                }
+                monitorRect = new RECT { Left = monitor.Left, Top = monitor.Top, Right = monitor.Right, Bottom = monitor.Bottom };
+            }
 
             if (DwmRegisterThumbnail(ownerHwnd, desktop, out IntPtr handle) != 0 || handle == IntPtr.Zero)
             {
@@ -65,13 +91,15 @@ namespace WindowScatter
         /// <summary>Thread-safe; called from the animation thread to fade the dim in/out.</summary>
         public void SetOpacity(byte opacity)
         {
+            var source = Source();
+            if (composed is { } c)
+            {
+                compositor?.Update(c, new ThumbRect(0, 0, source.Width, source.Height), opacity, 0);
+                return;
+            }
             IntPtr h = thumbnail;
             if (h == IntPtr.Zero) return;
 
-            // DWM rects are physical pixels: the source is the monitor's area of
-            // the (virtual-screen-sized) desktop window, the destination fills the overlay.
-            var source = monitorRect;
-            if (bottomRows > 0) source.Top = source.Bottom - bottomRows;
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
                 dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
@@ -84,8 +112,24 @@ namespace WindowScatter
             DwmUpdateThumbnailProperties(h, ref props);
         }
 
+        /// <summary>
+        /// DWM rects are physical pixels: the source is the monitor's area of the
+        /// (virtual-screen-sized) desktop window, the destination fills the overlay.
+        /// </summary>
+        private RECT Source()
+        {
+            var source = monitorRect;
+            if (bottomRows > 0) source.Top = source.Bottom - bottomRows;
+            return source;
+        }
+
         public void Cleanup()
         {
+            var c = composed;
+            composed = null;
+            if (c != null) compositor?.Remove(c);
+            compositor = null;
+
             IntPtr h = thumbnail;
             thumbnail = IntPtr.Zero;
             if (h != IntPtr.Zero)

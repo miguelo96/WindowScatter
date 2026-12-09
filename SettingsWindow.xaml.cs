@@ -48,6 +48,7 @@ namespace WindowScatter
                 CustomColorBox.Text = s.HighlightColor;
             }
             GlowBox.IsChecked = s.HighlightGlow;
+            RoundedBox.IsChecked = s.RoundedCorners;
             TitlesBox.IsChecked = s.ShowWindowTitles;
             CenterBox.IsChecked = s.CenterActiveWindow;
 
@@ -101,6 +102,7 @@ namespace WindowScatter
             double blurStrength = Math.Round(BlurSlider.Value, 2);
             string color = SelectedColor;
             bool glow = GlowBox.IsChecked == true;
+            bool rounded = RoundedBox.IsChecked == true;
             bool titles = TitlesBox.IsChecked == true;
             bool center = CenterBox.IsChecked == true;
             double speed = Math.Round(SpeedSlider.Value, 2);
@@ -122,6 +124,7 @@ namespace WindowScatter
                 s.BlurStrength = blurStrength;
                 s.HighlightColor = color;
                 s.HighlightGlow = glow;
+                s.RoundedCorners = rounded;
                 s.ShowWindowTitles = titles;
                 s.CenterActiveWindow = center;
                 s.AnimationSpeed = speed;

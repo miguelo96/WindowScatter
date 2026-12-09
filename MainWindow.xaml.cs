@@ -327,7 +327,9 @@ namespace WindowScatter
                 // blurred (and dimmed) desktop underneath.
                 BackgroundImage.Effect = null;
                 SetBlur(false);
-                if (desktop.Capture(hwnd, monitor))
+                // Before the desktop layer: with rounded thumbnails it must be a composition visual too.
+                thumbs.SetRoundedCorners(settings.RoundedCorners);
+                if (desktop.Capture(hwnd, monitor, compositor: thumbs.Compositor))
                 {
                     wallpaper.Clear();
                     if (settings.BlurBackground && backdrop.Prepare(monitor, heightPx, dpiScale))

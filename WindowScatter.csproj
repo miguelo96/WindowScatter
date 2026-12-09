@@ -24,6 +24,8 @@
     <!-- WPF0001: the Fluent (Windows 11) theme used by the settings window is still marked experimental. -->
     <!-- Unused private members etc. (.editorconfig) fail the build in CI too. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- ThumbnailCompositor calls DirectComposition through raw vtable pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

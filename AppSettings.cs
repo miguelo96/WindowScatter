@@ -38,6 +38,12 @@ namespace WindowScatter
         public bool HighlightGlow { get; set; } = true;
 
         /// <summary>
+        /// Rounded thumbnail corners, like Windows 11's windows. Uses an undocumented
+        /// Windows function; where it's missing, thumbnails stay square.
+        /// </summary>
+        public bool RoundedCorners { get; set; } = true;
+
+        /// <summary>
         /// With the blurred background: how blurred it is, from 0 (sharp) to 1 (Windows'
         /// full blur). Below 1 the sharp desktop is mixed back in over the blur; Windows'
         /// blur-behind has a fixed radius, so this can't go past it.
