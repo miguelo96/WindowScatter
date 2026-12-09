@@ -1,5 +1,7 @@
 <Solution>
-  <Project Path="WindowScatter.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/WindowScatter/WindowScatter.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WindowScatter.Tests/WindowScatter.Tests.csproj" />
   </Folder>

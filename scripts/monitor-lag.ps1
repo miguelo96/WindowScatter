@@ -80,7 +80,7 @@ if ($existing) {
 }
 
 if ([string]::IsNullOrWhiteSpace($ExePath)) {
-    $ExePath = Join-Path $PSScriptRoot "..\bin\Debug\net8.0-windows\WindowScatter.exe"
+    $ExePath = Join-Path $PSScriptRoot "..\src\WindowScatter\bin\Debug\net10.0-windows\WindowScatter.exe"
 }
 $ExePath = [System.IO.Path]::GetFullPath($ExePath)
 if (-not (Test-Path $ExePath)) { throw "Executable not found: $ExePath - build the project first." }

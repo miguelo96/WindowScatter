@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\WindowScatter.csproj" />
+    <ProjectReference Include="..\..\src\WindowScatter\WindowScatter.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -12,7 +12,7 @@
     Upload both zips to the release before submitting the manifests.
 
 .EXAMPLE
-    ./scripts/publish.ps1                 # version from WindowScatter.csproj
+    ./scripts/publish.ps1                 # version from src/WindowScatter/WindowScatter.csproj
     ./scripts/publish.ps1 -Version 3.2.0
 #>
 param(
@@ -21,11 +21,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$project = Join-Path $root 'WindowScatter.csproj'
+$project = Join-Path $root 'src/WindowScatter/WindowScatter.csproj'
 
 if (-not $Version) {
     $Version = ([xml](Get-Content $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-    if (-not $Version) { throw 'No <Version> in WindowScatter.csproj; pass -Version.' }
+    if (-not $Version) { throw 'No <Version> in src/WindowScatter/WindowScatter.csproj; pass -Version.' }
 }
 if (-not $OutDir) { $OutDir = Join-Path $root 'artifacts' }
 $tag = "v$Version"

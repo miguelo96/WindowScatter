@@ -29,14 +29,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The test project lives under tests/; keep it out of this compilation. -->
-    <Compile Remove="tests\**" />
-    <None Remove="tests\**" />
-    <Compile Remove="scripts\**" />
-    <Page Remove="tests\**" />
-  </ItemGroup>
-
-  <ItemGroup>
     <!-- WinForms is referenced only for NotifyIcon; keep its implicit usings out
          so System.Windows.Forms/System.Drawing names don't clash with WPF. -->
     <Using Remove="System.Windows.Forms" />
