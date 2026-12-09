@@ -233,9 +233,10 @@ namespace WindowScatter
         /// <summary>
         /// After windows have closed while the overlay is up: keeps the remaining
         /// thumbnails' arrangement but lets them grow together into the freed space
-        /// (the same fill step as a fresh layout), then centers them again. So closing
-        /// all but two of thirty windows leaves two big thumbnails, not two tiny ones
-        /// far apart.
+        /// (the same fill step as a fresh layout), then lets each one spread on its own
+        /// into any hole still left beside it, and centers them again. So closing all
+        /// but two of thirty windows leaves two big thumbnails, not two tiny ones far
+        /// apart, and closing one window of a row lets its neighbours take its place.
         /// </summary>
         /// <returns>New monitor-relative rects in the same order, or null if nothing fits.</returns>
         public static ThumbRect[]? Regrow(IReadOnlyList<(WindowInfo window, ThumbRect slot)> current,
@@ -252,7 +253,107 @@ namespace WindowScatter
                 Height = c.slot.H,
             }).ToList();
             if (Fill(layouts, ctx) <= 0) return null;
-            return layouts.Select(l => new ThumbRect(l.X + ctx.OriginX, l.Y + ctx.OriginY, l.Width, l.Height)).ToArray();
+            var r = layouts.Select(l => new ThumbRect(l.X, l.Y, l.Width, l.Height)).ToArray();
+            Inflate(r, current.Select(c => c.window).ToList(), ctx);
+            CenterAll(r, ctx);
+            return r.Select(x => new ThumbRect(x.X + ctx.OriginX, x.Y + ctx.OriginY, x.W, x.H)).ToArray();
+        }
+
+        /// <summary>
+        /// Growing everyone by the same factor stops as soon as one row or column is
+        /// full, so a hole left by a closed window usually stays a hole. Here each
+        /// thumbnail grows on its own, a little at a time (the smallest-grown first, so
+        /// they share), into whatever space is free next to it, nudging neighbours aside
+        /// the way a new window does. None may end up more than twice its size, past 80%
+        /// of its real window, or far from where it was.
+        /// </summary>
+        private static void Inflate(ThumbRect[] r, List<WindowInfo> windows, Context ctx)
+        {
+            const double MaxGrow = 2.0;
+            int n = r.Length;
+            if (n == 0) return;
+            var home = r.Select(x => (x: x.CenterX, y: x.CenterY)).ToArray();
+            double maxShift = 0.3 * Math.Min(ctx.ScreenW, ctx.ScreenH);
+            var grown = Enumerable.Repeat(1.0, n).ToArray();
+            var cap = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                double c = MaxGrow;
+                c = Math.Min(c, 0.8 * Math.Max(1, windows[i].Width) / r[i].W);
+                c = Math.Min(c, ctx.AvailableW / r[i].W);
+                c = Math.Min(c, (ctx.AvailableH - ctx.LabelSpace) / r[i].H);
+                cap[i] = c;
+            }
+            var stuck = new bool[n];
+            var trial = new ThumbRect[n];
+            var best = new ThumbRect[n];
+
+            // Runs on the UI thread while the overlay is up: with many windows, stop
+            // early rather than stall (whatever has grown by then is kept).
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            bool progress = true;
+            while (progress && timer.ElapsedMilliseconds < 80)
+            {
+                progress = false;
+                foreach (int i in Enumerable.Range(0, n).OrderBy(k => grown[k]))
+                {
+                    if (stuck[i]) continue;
+                    if (grown[i] >= cap[i] - 1e-6) { stuck[i] = true; continue; }
+                    bool ok = false;
+                    foreach (double step in new[] { 1.06, 1.015 })
+                    {
+                        double s = Math.Min(step, cap[i] / grown[i]);
+                        double w = r[i].W * s, h = r[i].H * s;
+                        // Grow from a corner, an edge or the center: whichever pushes the
+                        // others least, so a thumbnail spreads into the free side.
+                        double bestMoved = double.MaxValue;
+                        foreach (var (ax, ay) in Anchors)
+                        {
+                            Array.Copy(r, trial, n);
+                            trial[i] = new ThumbRect(
+                                Math.Clamp(r[i].X + (r[i].W - w) * ax, ctx.Padding, ctx.ScreenW - ctx.Padding - w),
+                                Math.Clamp(r[i].Y + (r[i].H - h) * ay, ctx.Padding, ctx.ScreenH - ctx.Padding - h - ctx.LabelSpace),
+                                w, h);
+                            if (!Relax(trial, i, ctx, ctx.FillGap, 60)) continue;
+                            double moved = 0;
+                            bool near = true;
+                            for (int k = 0; k < n && near; k++)
+                            {
+                                near = Dist(trial[k].CenterX - home[k].x, trial[k].CenterY - home[k].y) <= maxShift;
+                                if (k != i) moved += Dist(trial[k].CenterX - r[k].CenterX, trial[k].CenterY - r[k].CenterY);
+                            }
+                            if (!near || moved >= bestMoved) continue;
+                            bestMoved = moved;
+                            Array.Copy(trial, best, n);
+                            if (moved < 0.5) break; // grew into free space; can't do better
+                        }
+                        if (bestMoved == double.MaxValue) continue;
+                        Array.Copy(best, r, n);
+                        grown[i] *= s;
+                        ok = true;
+                        break;
+                    }
+                    if (ok) progress = true;
+                    else stuck[i] = true;
+                }
+            }
+        }
+
+        /// <summary>Which point of a thumbnail stays put as it grows (0 = left/top, 1 = right/bottom).</summary>
+        private static readonly (double x, double y)[] Anchors =
+        {
+            (0.5, 0.5), (0, 0.5), (1, 0.5), (0.5, 0), (0.5, 1), (0, 0), (1, 0), (0, 1), (1, 1),
+        };
+
+        /// <summary>Moves the whole arrangement to the middle of the area.</summary>
+        private static void CenterAll(ThumbRect[] r, Context ctx)
+        {
+            if (r.Length == 0) return;
+            double minX = r.Min(x => x.X), maxX = r.Max(x => x.X + x.W);
+            double minY = r.Min(x => x.Y), maxY = r.Max(x => x.Y + x.H + ctx.LabelSpace);
+            double dx = ctx.Padding + (ctx.AvailableW - (maxX - minX)) / 2 - minX;
+            double dy = ctx.Padding + (ctx.AvailableH - (maxY - minY)) / 2 - minY;
+            for (int i = 0; i < r.Length; i++) { r[i].X += dx; r[i].Y += dy; }
         }
 
         /// <summary>
@@ -355,10 +456,10 @@ namespace WindowScatter
         /// push) until none overlap, keeping them on screen. The new thumbnail
         /// (<paramref name="anchor"/>) mostly stays put; the others make way.
         /// </summary>
-        private static bool Relax(ThumbRect[] r, int anchor, Context ctx, double gap)
+        private static bool Relax(ThumbRect[] r, int anchor, Context ctx, double gap, int maxIter = 400)
         {
             double m = gap, L = ctx.LabelSpace, P = ctx.Padding;
-            for (int iter = 0; iter < 400; iter++)
+            for (int iter = 0; iter < maxIter; iter++)
             {
                 bool overlapping = false;
                 for (int i = 0; i < r.Length; i++)

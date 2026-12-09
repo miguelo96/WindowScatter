@@ -185,4 +185,38 @@ public class LayoutTests
         if (Math.Abs(kept[0].Item2.CenterX - kept[1].Item2.CenterX) > 100)
             Assert.Equal(kept[0].Item2.CenterX < kept[1].Item2.CenterX, a.CenterX < b.CenterX);
     }
+
+    [Fact]
+    public void A_closed_window_leaves_no_hole_its_neighbours_can_fill()
+    {
+        // Three on top; Claude in the middle row and a window bottom-left. The
+        // bottom-right window was closed: every row was still full, so growing
+        // everyone by the same amount gained nothing. Claude should spread into the hole.
+        var area = new ThumbRect(0, 0, 1920, 1080);
+        WindowInfo Ff() => Win(0, 0, 1920, 1080);
+        var claude = Win(200, 100, 1500, 957);
+        var kept = new List<(WindowInfo, ThumbRect)>
+        {
+            (Ff(), new(50, 56, 552, 311)), (Ff(), new(631, 50, 552, 311)), (Ff(), new(1318, 50, 552, 311)),
+            (claude, new(760, 420, 423, 270)), (Ff(), new(60, 685, 552, 310)),
+        };
+
+        var r = WindowLayoutCalculator.Regrow(kept, area, 1.0, true)!;
+
+        Assert.True(r[3].W * r[3].H > 2 * 423 * 270, $"Claude only got {r[3].W:0}x{r[3].H:0}");
+        Assert.True(r[3].CenterX > 1183, "Claude should move into the space on the right");
+        Assert.True(r[4].W > 552, "the bottom-left window should grow too");
+        var boxes = r.Select(x => new ThumbRect(x.X, x.Y, x.W, x.H + Label)).ToList();
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            Assert.InRange(boxes[i].X, -0.5, area.W - boxes[i].W + 0.5);
+            Assert.InRange(boxes[i].Y, -0.5, area.H - boxes[i].H + 0.5);
+            Assert.Equal((double)kept[i].Item1.Width / kept[i].Item1.Height, r[i].W / r[i].H, 2); // its window's shape
+            for (int j = i + 1; j < boxes.Count; j++)
+                Assert.False(Overlaps(boxes[i], boxes[j]), $"{i} and {j} overlap");
+        }
+        // Same arrangement: the top row stays above the rest.
+        for (int i = 0; i < 3; i++)
+            Assert.True(r[i].Y + r[i].H < r[3].Y && r[i].Y + r[i].H < r[4].Y);
+    }
 }
