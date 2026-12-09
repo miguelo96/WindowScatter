@@ -22,8 +22,8 @@ namespace WindowScatter
     {
         private static readonly Brush LabelBackground = new SolidColorBrush(Color.FromArgb(200, 24, 24, 26));
         private static readonly Brush DimmedLabelBackground = new SolidColorBrush(Color.FromArgb(110, 24, 24, 26));
-        private static readonly Brush CloseBackground = new SolidColorBrush(Color.FromArgb(235, 40, 40, 44));
-        private static readonly Brush CloseBorder = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
+        private static readonly Brush CloseBackground = new SolidColorBrush(Color.FromRgb(232, 17, 35)); // Windows close-button red
+        private static readonly Brush CloseBorder = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
 
         private readonly IntPtr ownerHwnd;
         private readonly Canvas hitCanvas;
