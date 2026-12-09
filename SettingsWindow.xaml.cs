@@ -78,7 +78,15 @@ namespace WindowScatter
 
         private void Save_Click(object sender, RoutedEventArgs e)
         {
-            if (!Validate()) return;
+            if (ApplyChanges()) Close();
+        }
+
+        private void Apply_Click(object sender, RoutedEventArgs e) => ApplyChanges();
+
+        /// <summary>Writes the form to the settings (live, like the tray menu). False if something is invalid.</summary>
+        private bool ApplyChanges()
+        {
+            if (!Validate()) return false;
 
             string hotkey = HotkeyBox.Text.Trim();
             string appHotkey = AppHotkeyBox.Text.Trim();
@@ -116,7 +124,7 @@ namespace WindowScatter
                 s.CheckForUpdates = updates;
                 s.RunOnStartup = startup;
             });
-            Close();
+            return true;
         }
 
         // Escape cancels even from a text box (the Fluent TextBox keeps Escape from reaching IsCancel).
@@ -204,7 +212,7 @@ namespace WindowScatter
             ColorError.Text = colorOk ? "A color name like DodgerBlue, or #RRGGBB." : "Not a color. Use a name like DodgerBlue, or #RRGGBB.";
             ok &= colorOk;
 
-            SaveButton.IsEnabled = ok;
+            SaveButton.IsEnabled = ApplyButton.IsEnabled = ok;
             return ok;
         }
     }

@@ -25,7 +25,10 @@
         <Border DockPanel.Dock="Bottom" Padding="20,12">
             <DockPanel LastChildFill="False">
                 <Button x:Name="OpenFileButton" Content="Open settings file" DockPanel.Dock="Left" Click="OpenFile_Click"/>
-                <Button x:Name="SaveButton" Content="Save" DockPanel.Dock="Right" IsDefault="True" MinWidth="90" Margin="8,0,0,0" Click="Save_Click"/>
+                <Button x:Name="SaveButton" Content="Save" DockPanel.Dock="Right" IsDefault="True" MinWidth="90" Margin="8,0,0,0" Click="Save_Click"
+                        ToolTip="Apply the changes and close"/>
+                <Button x:Name="ApplyButton" Content="Apply" DockPanel.Dock="Right" MinWidth="90" Margin="8,0,0,0" Click="Apply_Click"
+                        ToolTip="Apply the changes and keep this window open, to try them out"/>
                 <Button Content="Cancel" DockPanel.Dock="Right" IsCancel="True" MinWidth="90"/>
             </DockPanel>
         </Border>
