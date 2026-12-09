@@ -175,9 +175,9 @@ namespace WindowScatter
                         if (t.AnimFade == ThumbFade.Out)
                         {
                             // Leaving: shrinks into the middle, slowing down as it goes, and
-                            // only fades out properly in the second half, so it's seen leaving.
+                            // fades out steadily from the start, gone before it stops shrinking.
                             t.Current = ThumbRect.Lerp(t.AnimFrom, t.AnimTo, 1 - Math.Pow(1 - leave, 2));
-                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * (1 - leave * leave)));
+                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * (1 - Math.Min(1.0, leave / 0.75))));
                         }
                         else if (t.AnimFade == ThumbFade.In)
                         {
