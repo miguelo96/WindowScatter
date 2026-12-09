@@ -35,7 +35,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 
 - Windows 10 or Windows 11
 - Nothing else for the release zip (it's self-contained)
-- To build from source: the [.NET 11 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/11.0)
+- To build from source: the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) or newer
 
 ---
 

@@ -17,7 +17,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Build
         run: dotnet build WindowScatter.slnx -c Release -warnaserror
@@ -30,6 +30,20 @@ jobs:
           dotnet publish WindowScatter.csproj -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:EnableCompressionInSingleFile=true -o publish
+
+      # Builds and tests can pass while the single-file exe fails at startup
+      # (it happened with .NET 11), so start it and make sure it stays up.
+      - name: Smoke test the exe
+        shell: pwsh
+        run: |
+          $p = Start-Process publish/WindowScatter.exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "WindowScatter exited at startup with code $($p.ExitCode)" }
+          $log = Join-Path $env:LOCALAPPDATA 'WindowScatter/log.txt'
+          if (Test-Path $log) { Get-Content $log -Tail 20 }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern '\[ERROR\]' -Quiet)) { throw 'Errors in the log' }
+          & publish/WindowScatter.exe --quit
+          if (-not $p.WaitForExit(15000)) { $p.Kill(); throw 'WindowScatter did not quit' }
 
       - uses: actions/upload-artifact@v7
         with:
