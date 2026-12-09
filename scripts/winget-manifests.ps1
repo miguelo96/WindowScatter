@@ -31,10 +31,10 @@ $sha = (Get-FileHash $ZipPath -Algorithm SHA256).Hash
 $dir = Join-Path $root "packaging/winget/manifests/m/miguelo96/WindowScatter/$Version"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding $false
-$header = '# yaml-language-server: $schema=https://aka.ms/winget-manifest.{0}.1.10.0.schema.json'
+$header = '# yaml-language-server: $schema=https://aka.ms/winget-manifest.{0}.1.28.0.schema.json'
 
 function Write-Manifest([string]$file, [string]$kind, [string]$body) {
-    $text = ($header -f $kind) + "`n`n" + $body.Trim() + "`nManifestType: $kind`nManifestVersion: 1.10.0`n"
+    $text = ($header -f $kind) + "`n`n" + $body.Trim() + "`nManifestType: $kind`nManifestVersion: 1.28.0`n"
     [IO.File]::WriteAllText((Join-Path $dir $file), $text.Replace("`r`n", "`n"), $utf8)
 }
 

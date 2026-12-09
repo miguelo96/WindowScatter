@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: miguelo96.WindowScatter
 PackageVersion: 3.1.1
@@ -13,4 +13,4 @@ Installers:
   InstallerUrl: https://github.com/miguelo96/WindowScatter/releases/download/v3.1.1/WindowScatter-v3.1.1.zip
   InstallerSha256: E550CDC1112356B3B48E3704DD3BBECF95544593D53FD75C0FF9D08066B2C608
 ManifestType: installer
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
