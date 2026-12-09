@@ -8,6 +8,12 @@ namespace WindowScatter
 {
     public class AppSettings
     {
+        // Defaults (also what invalid values fall back to): tuned to look like
+        // macOS Mission Control.
+        internal const string DefaultHighlightColor = "#0A84FF";
+        internal const double DefaultBackgroundDim = 0.3;
+        internal const double DefaultCornerRadius = 16;
+
         public string Hotkey { get; set; } = "Win+W";
 
         /// <summary>Shows only the windows of the app you're in; "" turns it off.</summary>
@@ -32,10 +38,10 @@ namespace WindowScatter
         /// Color of the selection ring and its glow: a name ("White", "DodgerBlue"),
         /// "#RRGGBB" / "#AARRGGBB", or "Accent" for the Windows accent color.
         /// </summary>
-        public string HighlightColor { get; set; } = "White";
+        public string HighlightColor { get; set; } = DefaultHighlightColor;
 
         /// <summary>A soft glow of the highlight color around the selection ring.</summary>
-        public bool HighlightGlow { get; set; } = true;
+        public bool HighlightGlow { get; set; } = false;
 
         /// <summary>
         /// Rounded thumbnail corners, like Windows 11's windows. Uses an undocumented
@@ -47,7 +53,7 @@ namespace WindowScatter
         /// Radius of the rounded thumbnail corners, in pixels at 100% scaling (1 to 24).
         /// 8 is Windows 11's own window radius. The selection ring follows it.
         /// </summary>
-        public double CornerRadius { get; set; } = 8;
+        public double CornerRadius { get; set; } = DefaultCornerRadius;
 
         /// <summary>
         /// With the blurred background: how blurred it is, from 0 (sharp) to 1 (Windows'
@@ -57,7 +63,7 @@ namespace WindowScatter
         public double BlurStrength { get; set; } = 1.0;
 
         /// <summary>How much the desktop is darkened behind the thumbnails (0 = none, 1 = black).</summary>
-        public double BackgroundDim { get; set; } = 0.35;
+        public double BackgroundDim { get; set; } = DefaultBackgroundDim;
 
         public bool ShowWindowTitles { get; set; } = true;
 
@@ -222,14 +228,14 @@ namespace WindowScatter
                 ReturnAnimationSpeed = double.IsNaN(r) ? null : Math.Clamp(r, 0.0, 3.0);
             if (string.IsNullOrWhiteSpace(HighlightColor) || ParseColor(HighlightColor) == null)
             {
-                Log.Info($"Invalid HighlightColor '{HighlightColor}', using White");
-                HighlightColor = "White";
+                Log.Info($"Invalid HighlightColor '{HighlightColor}', using {DefaultHighlightColor}");
+                HighlightColor = DefaultHighlightColor;
             }
-            if (double.IsNaN(BackgroundDim)) BackgroundDim = 0.35;
+            if (double.IsNaN(BackgroundDim)) BackgroundDim = DefaultBackgroundDim;
             BackgroundDim = Math.Clamp(BackgroundDim, 0.0, 1.0);
             if (double.IsNaN(BlurStrength)) BlurStrength = 1.0;
             BlurStrength = Math.Clamp(BlurStrength, 0.0, 1.0);
-            if (double.IsNaN(CornerRadius)) CornerRadius = 8;
+            if (double.IsNaN(CornerRadius)) CornerRadius = DefaultCornerRadius;
             CornerRadius = Math.Clamp(CornerRadius, 1, 24);
             return this;
         }

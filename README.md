@@ -18,7 +18,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Live wallpapers keep playing**: Wallpaper Engine and Lively pause while a window is maximized; the overview keeps them animating behind the thumbnails
 - **Dim or blur**: the desktop behind the thumbnails is either darkened or blurred, with adjustable strength (live, so animated wallpapers keep moving under the blur)
 - **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
-- **Rounded corners** on the thumbnails, matching Windows 11's windows (can be turned off)
+- **Rounded corners** on the thumbnails, with an adjustable radius (can be turned off)
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
 - **Close windows from the overview**: click the red × on the hovered thumbnail's corner, middle-click it, or press Delete. If the app asks to save first, WindowScatter switches to it so the prompt isn't hidden
@@ -28,7 +28,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows; the other windows shrink into the middle of the screen and fade out (and come back the same way)
 - **Live settings**: edits to `settings.json` apply immediately, no restart
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
-- **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu), and the glow can be turned off
+- **Custom highlight**: the selection ring can be any color (blue by default, white or your Windows accent color in the tray menu), with an optional glow
 - **Tray icon**: click to open the overview; menu for settings, hot corner, background, highlight color, titles, run-on-startup, settings file and log
 - **Update notifications**: the tray tells you when a new release is out (once a day check, can be turned off)
 - **Settings window**: every option in one place (tray menu > Settings...), with Apply to try changes without closing it; `settings.json` still works too
@@ -111,11 +111,11 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "DisableHotCornerInFullscreen": true,
   "AnimationSpeed": 0.25,
   "ReturnAnimationSpeed": null,
-  "HighlightColor": "White",
-  "HighlightGlow": true,
+  "HighlightColor": "#0A84FF",
+  "HighlightGlow": false,
   "RoundedCorners": true,
-  "CornerRadius": 8,
-  "BackgroundDim": 0.35,
+  "CornerRadius": 16,
+  "BackgroundDim": 0.3,
   "ShowWindowTitles": true,
   "CenterActiveWindow": true,
   "BackgroundStyle": "Dim",
@@ -136,11 +136,11 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `DisableHotCornerInFullscreen` | bool | `true` | Ignore the hot corner while a fullscreen app is in front |
 | `AnimationSpeed` | double | `0.25` | Duration of the scatter animation in seconds (0 to 3) |
 | `ReturnAnimationSpeed` | double or null | `null` | Duration of the return animation in seconds (0 to 3); `null` uses `AnimationSpeed` |
-| `HighlightColor` | string | `"White"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
-| `HighlightGlow` | bool | `true` | A soft glow of the highlight color around the selection ring |
+| `HighlightColor` | string | `"#0A84FF"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
+| `HighlightGlow` | bool | `false` | A soft glow of the highlight color around the selection ring |
 | `RoundedCorners` | bool | `true` | Rounded thumbnail corners, like Windows 11's windows. Relies on an undocumented Windows function; where it isn't available the thumbnails stay square |
-| `CornerRadius` | double | `8` | Radius of the rounded corners in pixels at 100% scaling (1 to 24); 8 matches Windows 11's windows. The selection ring follows it |
-| `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
+| `CornerRadius` | double | `16` | Radius of the rounded corners in pixels at 100% scaling (1 to 24); 8 matches Windows 11's windows. The selection ring follows it |
+| `BackgroundDim` | double | `0.3` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |
 | `BackgroundStyle` | string | `"Dim"` | `"Dim"` darkens the desktop behind the thumbnails; `"Blur"` blurs the live desktop (still dimmed by `BackgroundDim`, set it to 0 for blur only). Also in the tray menu |

@@ -24,10 +24,10 @@ public class AppSettingsTests
     }
 
     [Fact]
-    public void Glow_is_on_unless_turned_off()
+    public void Glow_is_off_unless_turned_on()
     {
-        Assert.True(AppSettings.Parse("{}")!.HighlightGlow);
-        Assert.False(AppSettings.Parse("{ \"HighlightGlow\": false }")!.HighlightGlow);
+        Assert.False(AppSettings.Parse("{}")!.HighlightGlow);
+        Assert.True(AppSettings.Parse("{ \"HighlightGlow\": true }")!.HighlightGlow);
     }
 
     [Fact]
@@ -38,10 +38,10 @@ public class AppSettingsTests
     }
 
     [Fact]
-    public void Corner_radius_defaults_to_windows_and_stays_in_range()
+    public void Corner_radius_defaults_to_16_and_stays_in_range()
     {
-        Assert.Equal(8, AppSettings.Parse("{}")!.CornerRadius);
-        Assert.Equal(16, AppSettings.Parse("{ \"CornerRadius\": 16 }")!.CornerRadius);
+        Assert.Equal(16, AppSettings.Parse("{}")!.CornerRadius);
+        Assert.Equal(8, AppSettings.Parse("{ \"CornerRadius\": 8 }")!.CornerRadius);
         Assert.Equal(24, AppSettings.Parse("{ \"CornerRadius\": 100 }")!.Normalize().CornerRadius);
         Assert.Equal(1, AppSettings.Parse("{ \"CornerRadius\": -3 }")!.Normalize().CornerRadius);
     }
@@ -74,9 +74,9 @@ public class AppSettingsTests
         Assert.Equal(10000, s.HotCornerDelay);
         Assert.Equal(3.0, s.AnimationSpeed);
         Assert.Equal(0.0, s.ReturnAnimationSpeed);
-        Assert.Equal(0.35, s.BackgroundDim);
+        Assert.Equal(0.3, s.BackgroundDim);
         Assert.True(s.BlurBackground);
-        Assert.Equal("White", s.HighlightColor);
+        Assert.Equal("#0A84FF", s.HighlightColor);
     }
 
     [Theory]
