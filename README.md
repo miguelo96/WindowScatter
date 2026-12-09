@@ -24,7 +24,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Hot corners**: per-monitor, with a configurable delay; won't fire while dragging or while a fullscreen app (game, video) is in front, and won't re-open when you dismiss with the mouse still in the corner. Flick into the corner again while the overview is up to go back to the window you started from
 - **Configurable hotkey** (default `Win+W`); press it again to close the overview
 - **Your window in the middle**: the window you were using is placed at the center of the overview, so you don't have to look for it
-- **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows
+- **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows; the other windows shrink into the middle of the screen and fade out (and come back the same way)
 - **Live settings**: edits to `settings.json` apply immediately, no restart
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
 - **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu), and the glow can be turned off

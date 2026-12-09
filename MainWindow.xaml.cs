@@ -293,6 +293,7 @@ namespace WindowScatter
                 if (dpiScale <= 0) dpiScale = 1.0;
 
                 var windows = enumerator.EnumerateVisibleWindows(monitor);
+                var allWindows = windows; // top of the Z-order first
                 appFilter = currentAppOnly ? ActiveAppProcess(windows) : null;
                 if (appFilter != null)
                     windows = windows.FindAll(w => w.ProcessName == appFilter);
@@ -359,8 +360,16 @@ namespace WindowScatter
                 desktopOpacity = 255;
 
                 thumbs.SetHighlightColor(settings.ResolveHighlightColor(), settings.HighlightGlow);
-                // Enumeration is top-first; DWM stacks in registration order.
-                thumbs.Register(Enumerable.Reverse(layouts), dpiScale, settings.ShowWindowTitles);
+                // Enumeration is top-first; DWM stacks in registration order. In
+                // current-app mode the other windows are registered too, in their place
+                // in the stack, and then sent backstage: they shrink into the middle of
+                // the screen and fade out while the app's windows scatter.
+                var leaving = new HashSet<WindowInfo>(allWindows.Except(windows));
+                var byWindow = layouts.ToDictionary(l => l.Window);
+                var stack = allWindows.Select(w => byWindow.TryGetValue(w, out var l) ? l : LeavingLayout(w)).ToList();
+                thumbs.Register(Enumerable.Reverse(stack), dpiScale, settings.ShowWindowTitles);
+                foreach (var t in thumbs.Thumbs.Where(t => leaving.Contains(t.Window)).ToList())
+                    thumbs.SendBackstage(t);
                 if (thumbs.Thumbs.Count == 0)
                 {
                     HideOverlay();
@@ -400,12 +409,14 @@ namespace WindowScatter
                 byte dimTarget = desktopRestTarget;
                 var snapshot = thumbs.Snapshot();
                 var pulseTarget = snapshot.Length > 0 ? snapshot[^1] : null;
+                var backstage = thumbs.Backstage.ToHashSet();
                 scatterStarted = true;
                 refreshPeriodMs = MonitorHelper.GetRefreshPeriodMs(monitor);
-                animation.Animate(snapshot, t => t.Slot, settings.AnimationSpeed, refreshPeriodMs,
+                animation.Animate(snapshot.Concat(backstage).ToArray(), t => t.Slot, settings.AnimationSpeed, refreshPeriodMs,
                     e => SetDesktopOpacity(Lerp(255, dimTarget, e)),
                     OnScatterComplete, "scatter",
-                    warmUp: toggle => Pulse(toggle, pulseTarget));
+                    warmUp: toggle => Pulse(toggle, pulseTarget),
+                    fade: t => backstage.Contains(t) ? ThumbFade.Out : ThumbFade.None);
 
                 if (pendingDismiss)
                     Dismiss(null);
@@ -421,6 +432,7 @@ namespace WindowScatter
         {
             if (state != OverlayState.Opening) return;
             state = OverlayState.Open;
+            foreach (var t in thumbs.Backstage) t.Opacity = 0; // faded out; stays so until the return
 
             thumbs.SetInteractive(true);
 
@@ -698,6 +710,25 @@ namespace WindowScatter
                 null, OnSyncAnimationComplete, "fill");
         }
 
+        /// <summary>
+        /// Where a window that isn't part of a current-app overview goes: a small copy
+        /// of it in the middle of the screen, which it shrinks into while fading out.
+        /// </summary>
+        private WindowLayout LeavingLayout(WindowInfo w)
+        {
+            var area = monitor.WorkArea;
+            double s = 0.08;
+            double width = Math.Max(1, w.Width * s), height = Math.Max(1, w.Height * s);
+            return new WindowLayout
+            {
+                Window = w,
+                X = area.X + area.W / 2 - width / 2,
+                Y = area.Y + area.H / 2 - height / 2,
+                Width = width,
+                Height = height,
+            };
+        }
+
         /// <summary>The keep-alive pulses one thumbnail; make sure it's still a live one.</summary>
         private void RestartIdle()
         {
@@ -744,10 +775,21 @@ namespace WindowScatter
             }
             foreach (var t in thumbs.Thumbs) t.Opacity = 255;
 
+            // Current-app mode: the other windows come back out of the middle.
+            foreach (var t in thumbs.Backstage.ToList())
+            {
+                if (IsWindow(t.WindowHandle) && IsWindowVisible(t.WindowHandle) && !IsCloaked(t.WindowHandle))
+                    t.Opacity = 255;
+                else
+                    thumbs.DropBackstage(t);
+            }
+            var returning = thumbs.Backstage.ToHashSet();
+
             byte from = desktopOpacity;
-            animation.Animate(thumbs.Snapshot(), t => t.Original, settings.ReturnDuration, refreshPeriodMs,
+            animation.Animate(thumbs.Snapshot().Concat(returning).ToArray(), t => t.Original, settings.ReturnDuration, refreshPeriodMs,
                 e => SetDesktopOpacity(Lerp(from, 255, e)),
-                () => FinishDismiss(target), "return");
+                () => FinishDismiss(target), "return",
+                fade: t => returning.Contains(t) ? ThumbFade.In : ThumbFade.None);
         }
 
         private void FinishDismiss(WindowThumb? target)

@@ -29,6 +29,10 @@ namespace WindowScatter
         private readonly Canvas hitCanvas;
         private readonly Canvas chromeCanvas;
         private readonly List<WindowThumb> thumbs = new List<WindowThumb>();
+        // Windows that aren't part of this overview (current-app mode): still registered
+        // with DWM, in their place in the stacking order, so they can shrink away when it
+        // opens and come back when it closes; no hit target, title or ring.
+        private readonly List<WindowThumb> backstage = new List<WindowThumb>();
         private double dpiScale = 1.0;
         private Color highlightColor = Colors.White;
         private bool highlightGlow = true;
@@ -49,6 +53,25 @@ namespace WindowScatter
 
         /// <summary>Immutable copy for the animation thread (never hand it the live list).</summary>
         public WindowThumb[] Snapshot() => thumbs.ToArray();
+
+        public IReadOnlyList<WindowThumb> Backstage => backstage;
+
+        /// <summary>Takes a thumbnail out of the overview but keeps it registered (see <see cref="Backstage"/>).</summary>
+        public void SendBackstage(WindowThumb thumb)
+        {
+            if (!thumbs.Remove(thumb)) return;
+            RemoveElements(thumb);
+            backstage.Add(thumb);
+        }
+
+        /// <summary>Unregisters a backstage thumbnail whose window has gone.</summary>
+        public void DropBackstage(WindowThumb thumb)
+        {
+            if (!backstage.Remove(thumb)) return;
+            IntPtr h = thumb.ThumbnailHandle;
+            thumb.ThumbnailHandle = IntPtr.Zero;
+            if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
+        }
 
         static ThumbnailManager()
         {
@@ -372,6 +395,11 @@ namespace WindowScatter
             IntPtr h = thumb.ThumbnailHandle;
             thumb.ThumbnailHandle = IntPtr.Zero;
             if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
+            RemoveElements(thumb);
+        }
+
+        private void RemoveElements(WindowThumb thumb)
+        {
             hitCanvas.Children.Remove(thumb.ClickTarget);
             hitCanvas.Children.Remove(thumb.CloseTarget);
             chromeCanvas.Children.Remove(thumb.Highlight);
@@ -381,13 +409,14 @@ namespace WindowScatter
 
         public void Clear()
         {
-            foreach (var t in thumbs)
+            foreach (var t in thumbs.Concat(backstage))
             {
                 IntPtr h = t.ThumbnailHandle;
                 t.ThumbnailHandle = IntPtr.Zero;
                 if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
             }
             thumbs.Clear();
+            backstage.Clear();
             hitCanvas.Children.Clear();
             chromeCanvas.Children.Clear();
         }

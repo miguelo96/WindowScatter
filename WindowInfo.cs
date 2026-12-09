@@ -62,6 +62,8 @@ namespace WindowScatter
         public ThumbRect AnimTo;
         /// <summary>Pops in (overshoot + fade) instead of moving; set per animation.</summary>
         public volatile bool AnimPop;
+        /// <summary>Fades out (quickly) or in while moving; set per animation.</summary>
+        public volatile ThumbFade AnimFade;
 
         /// <summary>DWM opacity (dimmed when filtered out).</summary>
         public volatile byte Opacity = 255;
@@ -76,6 +78,8 @@ namespace WindowScatter
         public Border CloseTarget = null!; // its click target (overlay)
         public Image LabelIcon = null!;
     }
+
+    internal enum ThumbFade { None, Out, In }
 
     internal sealed class WindowLayout
     {

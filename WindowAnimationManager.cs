@@ -71,7 +71,7 @@ namespace WindowScatter
         /// clock advances in whole refreshes (see AnimLoop).</param>
         public void Animate(WindowThumb[] thumbs, Func<WindowThumb, ThumbRect> target, double durationSec,
             double refreshPeriodMs, Action<double>? onFrame, Action onComplete, string phase, Action<bool>? warmUp = null,
-            Func<WindowThumb, bool>? pop = null)
+            Func<WindowThumb, bool>? pop = null, Func<WindowThumb, ThumbFade>? fade = null)
         {
             Stop();
 
@@ -80,6 +80,7 @@ namespace WindowScatter
                 t.AnimFrom = t.Current;
                 t.AnimTo = target(t);
                 t.AnimPop = pop?.Invoke(t) ?? false;
+                t.AnimFade = fade?.Invoke(t) ?? ThumbFade.None;
             }
 
             int gen = ++animGen;
@@ -164,7 +165,20 @@ namespace WindowScatter
 
                     foreach (var t in thumbs)
                     {
-                        if (t.AnimPop)
+                        if (t.AnimFade == ThumbFade.Out)
+                        {
+                            // Leaving: shrinks away and is gone well before the others land.
+                            double p = Math.Min(1.0, progress / 0.6);
+                            t.Current = ThumbRect.Lerp(t.AnimFrom, t.AnimTo, 1 - Math.Pow(1 - p, 3));
+                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * (1 - p)));
+                        }
+                        else if (t.AnimFade == ThumbFade.In)
+                        {
+                            // Coming back: visible early, landing with the others.
+                            t.Current = ThumbRect.Lerp(t.AnimFrom, t.AnimTo, eased);
+                            ThumbnailManager.PushToDwm(t, (byte)Math.Round(t.Opacity * Math.Min(1.0, progress / 0.5)));
+                        }
+                        else if (t.AnimPop)
                         {
                             // Appearing in place: grows with a slight overshoot while fading in.
                             t.Current = ThumbRect.Lerp(t.AnimFrom, t.AnimTo, EaseOutBack(progress));
