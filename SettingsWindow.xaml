@@ -66,6 +66,11 @@
                     <RadioButton x:Name="DimRadio" Content="Dim" GroupName="Bg" MinWidth="90"/>
                     <RadioButton x:Name="BlurRadio" Content="Blur" GroupName="Bg"/>
                 </StackPanel>
+                <TextBlock x:Name="BlurLabel" Text="Blur strength" IsEnabled="{Binding IsChecked, ElementName=BlurRadio}"/>
+                <Slider x:Name="BlurSlider" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1"
+                        TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="Slider_ValueChanged"
+                        IsEnabled="{Binding IsChecked, ElementName=BlurRadio}"
+                        ToolTip="100% is Windows' full blur; lower mixes the sharp desktop back in"/>
                 <TextBlock x:Name="DimLabel" Text="Darken"/>
                 <Slider x:Name="DimSlider" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1"
                         TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="Slider_ValueChanged"/>

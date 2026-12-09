@@ -41,6 +41,7 @@ namespace WindowScatter
 
             (s.BlurBackground ? BlurRadio : DimRadio).IsChecked = true;
             DimSlider.Value = s.BackgroundDim;
+            BlurSlider.Value = s.BlurStrength;
             if (!SelectByTag(ColorBox, s.HighlightColor))
             {
                 ColorBox.SelectedIndex = ColorBox.Items.Count - 1; // Custom
@@ -97,6 +98,7 @@ namespace WindowScatter
             bool fullscreen = FullscreenBox.IsChecked == true;
             bool blur = BlurRadio.IsChecked == true;
             double dim = Math.Round(DimSlider.Value, 2);
+            double blurStrength = Math.Round(BlurSlider.Value, 2);
             string color = SelectedColor;
             bool glow = GlowBox.IsChecked == true;
             bool titles = TitlesBox.IsChecked == true;
@@ -117,6 +119,7 @@ namespace WindowScatter
                 s.DisableHotCornerInFullscreen = fullscreen;
                 s.BackgroundStyle = blur ? "Blur" : "Dim";
                 s.BackgroundDim = dim;
+                s.BlurStrength = blurStrength;
                 s.HighlightColor = color;
                 s.HighlightGlow = glow;
                 s.ShowWindowTitles = titles;
@@ -175,6 +178,7 @@ namespace WindowScatter
         {
             DelayLabel.Text = $"Delay: {DelaySlider.Value:0} ms";
             DimLabel.Text = $"Darken: {DimSlider.Value * 100:0}%";
+            BlurLabel.Text = $"Blur strength: {BlurSlider.Value * 100:0}%";
             SpeedLabel.Text = $"Scatter: {Seconds(SpeedSlider.Value)}";
             if (SameReturnBox.IsChecked == true) ReturnSlider.Value = SpeedSlider.Value;
             ReturnLabel.Text = $"Return: {Seconds(ReturnSlider.Value)}";

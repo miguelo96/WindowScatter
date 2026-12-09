@@ -125,3 +125,23 @@ public class UpdateCheckerTests
         Assert.Equal(newer, UpdateChecker.IsNewer(tag, Version.Parse(current)));
     }
 }
+
+public class BlurMixTests
+{
+    [Theory]
+    [InlineData(1.0, 0.35)]
+    [InlineData(0.5, 0.35)]
+    [InlineData(0.0, 0.35)]
+    [InlineData(0.3, 0.0)]
+    [InlineData(0.7, 1.0)]
+    [InlineData(0.0, 0.0)]
+    public void Mixes_blur_and_sharp_desktop_at_the_same_dim(double strength, double dim)
+    {
+        var (dimOpacity, sharpOpacity) = MainWindow.BlurMix(strength, dim);
+        // Sharp layer (a DWM thumbnail) on top, then the dim layer over the blur.
+        double sharp = sharpOpacity / 255.0;
+        double blurred = (1 - sharp) * (1 - dimOpacity);
+        Assert.Equal((1 - strength) * (1 - dim), sharp, 0.005); // opacity is a byte
+        Assert.Equal(strength * (1 - dim), blurred, 0.005);
+    }
+}

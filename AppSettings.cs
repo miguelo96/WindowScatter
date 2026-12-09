@@ -37,6 +37,13 @@ namespace WindowScatter
         /// <summary>A soft glow of the highlight color around the selection ring.</summary>
         public bool HighlightGlow { get; set; } = true;
 
+        /// <summary>
+        /// With the blurred background: how blurred it is, from 0 (sharp) to 1 (Windows'
+        /// full blur). Below 1 the sharp desktop is mixed back in over the blur; Windows'
+        /// blur-behind has a fixed radius, so this can't go past it.
+        /// </summary>
+        public double BlurStrength { get; set; } = 1.0;
+
         /// <summary>How much the desktop is darkened behind the thumbnails (0 = none, 1 = black).</summary>
         public double BackgroundDim { get; set; } = 0.35;
 
@@ -208,6 +215,8 @@ namespace WindowScatter
             }
             if (double.IsNaN(BackgroundDim)) BackgroundDim = 0.35;
             BackgroundDim = Math.Clamp(BackgroundDim, 0.0, 1.0);
+            if (double.IsNaN(BlurStrength)) BlurStrength = 1.0;
+            BlurStrength = Math.Clamp(BlurStrength, 0.0, 1.0);
             return this;
         }
 

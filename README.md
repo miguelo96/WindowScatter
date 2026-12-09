@@ -16,7 +16,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Live updates while open**: a window that opens while the overview is up pops in near where it opened, with the thumbnails around it nudged aside to make room (everything is re-laid out only when there's no room left); windows that close disappear from the overview
 - **Taskbar stays usable**: the taskbar sits above the overview (an auto-hiding one still slides in); switching to a window from the taskbar or with Alt+Tab closes the overview and goes there
 - **Live wallpapers keep playing**: Wallpaper Engine and Lively pause while a window is maximized; the overview keeps them animating behind the thumbnails
-- **Dim or blur**: the desktop behind the thumbnails is either darkened or blurred (live, so animated wallpapers keep moving under the blur)
+- **Dim or blur**: the desktop behind the thumbnails is either darkened or blurred, with adjustable strength (live, so animated wallpapers keep moving under the blur)
 - **Titles and icons** under every thumbnail, plus a selection ring for keyboard use
 - **Type to filter**: start typing to narrow down by window title or process name
 - **Keyboard navigation**: arrows, Tab, Home/End and Enter
@@ -116,6 +116,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "ShowWindowTitles": true,
   "CenterActiveWindow": true,
   "BackgroundStyle": "Dim",
+  "BlurStrength": 1.0,
   "KeepWallpaperAnimating": true,
   "CheckForUpdates": true,
   "RunOnStartup": false
@@ -138,6 +139,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |
 | `BackgroundStyle` | string | `"Dim"` | `"Dim"` darkens the desktop behind the thumbnails; `"Blur"` blurs the live desktop (still dimmed by `BackgroundDim`, set it to 0 for blur only). Also in the tray menu |
+| `BlurStrength` | double | `1.0` | How blurred the `"Blur"` background is (0 to 1). 1 is Windows' full blur; lower values mix the sharp desktop back in (Windows' blur has a fixed radius, so it can't go stronger) |
 | `KeepWallpaperAnimating` | bool | `true` | With Wallpaper Engine or Lively running, keep the wallpaper animating behind the overview even if a maximized window would normally pause it (the windows' maximized flag is cleared while the overview is open and put back when it closes; their size and position don't change) |
 | `CheckForUpdates` | bool | `true` | Once a day, ask GitHub whether there's a newer release; if so, the tray menu gets a download link. Only GitHub's public releases API is contacted |
 | `RunOnStartup` | bool | `false` | Launch at logon (HKCU Run key); also in the tray menu |

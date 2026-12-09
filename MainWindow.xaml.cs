@@ -332,8 +332,7 @@ namespace WindowScatter
                     if (settings.BlurBackground && backdrop.Prepare(monitor, heightPx, dpiScale))
                     {
                         SetBlur(true);
-                        DimOverlay.Opacity = settings.BackgroundDim;
-                        desktopRestTarget = 0;
+                        (DimOverlay.Opacity, desktopRestTarget) = BlurMix(settings.BlurStrength, settings.BackgroundDim);
                     }
                     else
                     {
@@ -347,7 +346,7 @@ namespace WindowScatter
                     if (settings.BlurBackground)
                         BackgroundImage.Effect = new System.Windows.Media.Effects.BlurEffect
                         {
-                            Radius = 40,
+                            Radius = 40 * settings.BlurStrength,
                             KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
                             RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance,
                         };
@@ -383,7 +382,9 @@ namespace WindowScatter
                 {
                     // Windows' blur-behind comes out ~12% darker than the sharp desktop
                     // (measured: 0.877 at 0% dim, 0.882 at 35%), so match that on the edge row.
-                    edgeRestTarget = blurActive ? (byte)Math.Round(DimTargetOpacity() * BlurBrightness) : DimTargetOpacity();
+                    edgeRestTarget = blurActive
+                        ? (byte)Math.Round(DimTargetOpacity() * (1 - (1 - BlurBrightness) * settings.BlurStrength))
+                        : DimTargetOpacity();
                     edge.ShowUnder(hwnd, monitor, monitor.Height - heightPx, dpiScale, 255);
                 }
                 RaiseTaskbars();
@@ -787,6 +788,22 @@ namespace WindowScatter
         }
 
         private const double BlurBrightness = 0.88;
+
+        /// <summary>
+        /// Blur strength below full: the sharp desktop layer (a DWM thumbnail, drawn
+        /// above the overlay's dim layer, so it can't be dimmed by it) rests partly
+        /// opaque over the blur. Returns the dim layer's opacity and the sharp layer's
+        /// so the result is <paramref name="strength"/> blur, 1 - strength sharp, both
+        /// darkened by exactly <paramref name="dim"/>.
+        /// </summary>
+        internal static (double dimOpacity, byte sharpOpacity) BlurMix(double strength, double dim)
+        {
+            double sharp = (1 - strength) * (1 - dim);      // weight of the sharp desktop
+            double blurred = strength * (1 - dim);          // weight of the blur
+            double rest = 1 - sharp;                        // what the sharp layer leaves visible
+            double dimLayerBrightness = rest <= 0 ? 1 : Math.Clamp(blurred / rest, 0, 1);
+            return (1 - dimLayerBrightness, (byte)Math.Round(255 * sharp));
+        }
 
         private byte DimTargetOpacity() => (byte)Math.Round(255 * (1 - settings.BackgroundDim));
 
