@@ -42,6 +42,7 @@ namespace WindowScatter
         private readonly WindowWatcher watcher;
         private readonly WallpaperKeeper wallpaperKeeper = new WallpaperKeeper();
         private readonly BackdropWindow backdrop = new BackdropWindow();
+        private readonly UpdateChecker updates;
         private bool blurActive; // blur-behind on, over the live desktop backdrop
         private byte desktopRestTarget; // desktop layer opacity once the scatter has finished
         private bool decorationsHidden;
@@ -103,6 +104,9 @@ namespace WindowScatter
                 onScatter: () => Dispatcher.BeginInvoke(new Action(() => Toggle())),
                 updateSettings: UpdateSettings,
                 onExit: () => Application.Current.Shutdown());
+
+            updates = new UpdateChecker(() => settings.CheckForUpdates, (version, url) => tray.ShowUpdate(version, url));
+            updates.Start();
 
             ScatterCanvas.MouseDown += ScatterCanvas_MouseDown;
             KeyDown += MainWindow_KeyDown;
@@ -813,6 +817,7 @@ namespace WindowScatter
             wallpaperKeeper.Flush(1500);
             settingsWatcher?.Dispose();
             hotCorners.Stop();
+            updates.Stop();
             keyboardHook.Dispose();
             tray.Dispose();
             boost.Exit();

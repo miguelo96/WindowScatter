@@ -13,6 +13,10 @@ namespace WindowScatter
         private readonly Forms.NotifyIcon icon;
         private readonly Icon image;
         private readonly Forms.ToolStripMenuItem scatterItem;
+        private readonly Forms.ToolStripMenuItem updateItem;
+        private readonly Forms.ToolStripSeparator updateSeparator;
+        private string? updateUrl;
+        private string? balloonUrl; // what clicking the current notification opens
         private readonly Forms.ToolStripMenuItem titlesItem;
         private readonly Forms.ToolStripMenuItem colorMenu;
         private readonly Forms.ToolStripMenuItem dimItem;
@@ -27,6 +31,12 @@ namespace WindowScatter
             image = CreateIcon();
 
             var menu = new Forms.ContextMenuStrip();
+
+            // Hidden until a newer release is found.
+            updateItem = new Forms.ToolStripMenuItem("Update available", null, (_, _) => { if (updateUrl != null) OpenUrl(updateUrl); }) { Visible = false };
+            updateSeparator = new Forms.ToolStripSeparator { Visible = false };
+            menu.Items.Add(updateItem);
+            menu.Items.Add(updateSeparator);
 
             scatterItem = new Forms.ToolStripMenuItem("Scatter windows", null, (_, _) => onScatter());
             scatterItem.Font = new Font(scatterItem.Font, System.Drawing.FontStyle.Bold);
@@ -76,6 +86,7 @@ namespace WindowScatter
                 Visible = true,
             };
             icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) onScatter(); };
+            icon.BalloonTipClicked += (_, _) => { if (balloonUrl != null) OpenUrl(balloonUrl); };
         }
 
         private Forms.ToolStripMenuItem ColorItem(string text, string value)
@@ -119,10 +130,26 @@ namespace WindowScatter
             }
         }
 
-        public void ShowBalloon(string title, string text)
+        /// <summary>Adds "Download vX" to the top of the menu and says so once.</summary>
+        public void ShowUpdate(string version, string url)
         {
-            try { icon.ShowBalloonTip(3000, title, text, Forms.ToolTipIcon.Info); }
+            updateUrl = url;
+            updateItem.Text = $"Download WindowScatter {version}";
+            updateItem.Visible = updateSeparator.Visible = true;
+            ShowBalloon($"WindowScatter {version} is available", "Click here or use the tray menu to open the download page.", url);
+        }
+
+        public void ShowBalloon(string title, string text, string? url = null)
+        {
+            balloonUrl = url;
+            try { icon.ShowBalloonTip(5000, title, text, Forms.ToolTipIcon.Info); }
             catch (Exception ex) { Log.Error("Showing notification", ex); }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Error($"Opening {url}", ex); }
         }
 
         private static void OpenFile(string path)

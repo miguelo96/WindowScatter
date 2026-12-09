@@ -99,3 +99,22 @@ public class AppSettingsTests
         Assert.Equal(255, s.ResolveHighlightColor().A);
     }
 }
+
+public class UpdateCheckerTests
+{
+    [Theory]
+    [InlineData("v3.2", "3.1.1", true)]
+    [InlineData("v3.1.2", "3.1.1", true)]
+    [InlineData("4.0", "3.9.9", true)]
+    [InlineData("v3.1.1", "3.1.1", false)]
+    [InlineData("v3.1", "3.1.1", false)]
+    [InlineData("v3.0", "3.1.1", false)]
+    [InlineData("v3.2-beta", "3.1.1", true)]
+    [InlineData("v4", "3.1.1", true)]
+    [InlineData("latest", "3.1.1", false)]
+    [InlineData("", "3.1.1", false)]
+    public void Compares_release_tags_with_the_running_version(string tag, string current, bool newer)
+    {
+        Assert.Equal(newer, UpdateChecker.IsNewer(tag, Version.Parse(current)));
+    }
+}

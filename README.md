@@ -28,6 +28,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
 - **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu)
 - **Tray icon**: click to open the overview; menu for hot corner, background, highlight color, titles, run-on-startup, settings file and log
+- **Update notifications**: the tray tells you when a new release is out (once a day check, can be turned off)
 - **Command line**: `--toggle` and `--quit`, for mouse buttons, Stream Deck, AutoHotkey, etc.
 
 ---
@@ -96,6 +97,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "CenterActiveWindow": true,
   "BackgroundStyle": "Dim",
   "KeepWallpaperAnimating": true,
+  "CheckForUpdates": true,
   "RunOnStartup": false
 }
 ```
@@ -116,6 +118,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |
 | `BackgroundStyle` | string | `"Dim"` | `"Dim"` darkens the desktop behind the thumbnails; `"Blur"` blurs the live desktop (still dimmed by `BackgroundDim`, set it to 0 for blur only). Also in the tray menu |
 | `KeepWallpaperAnimating` | bool | `true` | With Wallpaper Engine or Lively running, keep the wallpaper animating behind the overview even if a maximized window would normally pause it (the windows' maximized flag is cleared while the overview is open and put back when it closes; their size and position don't change) |
+| `CheckForUpdates` | bool | `true` | Once a day, ask GitHub whether there's a newer release; if so, the tray menu gets a download link. Only GitHub's public releases API is contacted |
 | `RunOnStartup` | bool | `false` | Launch at logon (HKCU Run key); also in the tray menu |
 
 Errors are logged to `%LOCALAPPDATA%\WindowScatter\log.txt` (tray menu > Open log).

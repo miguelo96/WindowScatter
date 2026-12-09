@@ -54,6 +54,9 @@ namespace WindowScatter
         /// </summary>
         public bool KeepWallpaperAnimating { get; set; } = true;
 
+        /// <summary>Once a day, ask GitHub whether there's a newer release and say so in the tray.</summary>
+        public bool CheckForUpdates { get; set; } = true;
+
         /// <summary>Launch automatically at logon (HKCU Run key). Applied on startup.</summary>
         public bool RunOnStartup { get; set; } = false;
 
