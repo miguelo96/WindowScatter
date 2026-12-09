@@ -196,8 +196,13 @@ namespace WindowScatter
             if (settingsWindow == null)
             {
                 settingsWindow = new SettingsWindow(settings, UpdateSettings);
-                settingsWindow.Closed += (_, _) => settingsWindow = null;
+                settingsWindow.Closed += (_, _) =>
+                {
+                    settingsWindow = null;
+                    WindowEnumerator.ShownOwnWindow = IntPtr.Zero;
+                };
                 settingsWindow.Show();
+                WindowEnumerator.ShownOwnWindow = new WindowInteropHelper(settingsWindow).Handle;
             }
             if (settingsWindow.WindowState == WindowState.Minimized) settingsWindow.WindowState = WindowState.Normal;
             settingsWindow.Activate();

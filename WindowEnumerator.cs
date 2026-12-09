@@ -32,6 +32,13 @@ namespace WindowScatter
         };
 
         private readonly uint ownProcessId = (uint)Environment.ProcessId;
+
+        /// <summary>
+        /// WindowScatter's own windows are left out (the overlay and its helpers),
+        /// except this one: the settings window, which is a normal app window and
+        /// would otherwise just vanish behind the overview.
+        /// </summary>
+        public static IntPtr ShownOwnWindow { get; set; }
         private readonly Dictionary<uint, string> processNames = new Dictionary<uint, string>();
 
         public List<WindowInfo> EnumerateVisibleWindows(MonitorHelper.MonitorBounds monitor)
@@ -67,7 +74,7 @@ namespace WindowScatter
                 return false;
             if (IsCloaked(h)) return false;
             GetWindowThreadProcessId(h, out uint pid);
-            if (pid == (uint)Environment.ProcessId) return false;
+            if (pid == (uint)Environment.ProcessId && h != ShownOwnWindow) return false;
             if (string.IsNullOrWhiteSpace(GetWindowTitle(h))) return false;
             return !ExcludedClasses.Contains(GetWindowClass(h));
         }
@@ -91,7 +98,7 @@ namespace WindowScatter
                 return null;
 
             GetWindowThreadProcessId(h, out uint pid);
-            if (pid == ownProcessId)
+            if (pid == ownProcessId && h != ShownOwnWindow)
                 return null;
 
             string title = GetWindowTitle(h);
