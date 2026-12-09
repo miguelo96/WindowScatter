@@ -34,6 +34,9 @@ namespace WindowScatter
         /// </summary>
         public string HighlightColor { get; set; } = "White";
 
+        /// <summary>A soft glow of the highlight color around the selection ring.</summary>
+        public bool HighlightGlow { get; set; } = true;
+
         /// <summary>How much the desktop is darkened behind the thumbnails (0 = none, 1 = black).</summary>
         public double BackgroundDim { get; set; } = 0.35;
 

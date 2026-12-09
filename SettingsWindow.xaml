@@ -83,6 +83,7 @@
                             BorderThickness="1" BorderBrush="#40808080" VerticalAlignment="Center"/>
                 </StackPanel>
                 <TextBlock x:Name="ColorError" Style="{StaticResource Hint}" Text="A color name like DodgerBlue, or #RRGGBB."/>
+                <CheckBox x:Name="GlowBox" Content="Glow around the selection ring"/>
 
                 <CheckBox x:Name="TitlesBox" Content="Show window titles"/>
                 <CheckBox x:Name="CenterBox" Content="Put the window you were using in the middle"/>

@@ -17,6 +17,7 @@ namespace WindowScatter
         private string? balloonUrl; // what clicking the current notification opens
         private readonly Forms.ToolStripMenuItem titlesItem;
         private readonly Forms.ToolStripMenuItem colorMenu;
+        private readonly Forms.ToolStripMenuItem glowItem;
         private readonly Forms.ToolStripMenuItem dimItem;
         private readonly Forms.ToolStripMenuItem blurItem;
         private readonly Forms.ToolStripMenuItem startupItem;
@@ -61,6 +62,9 @@ namespace WindowScatter
             colorMenu.DropDownItems.Add(ColorItem("White", "White"));
             colorMenu.DropDownItems.Add(ColorItem("Blue", "#0A84FF"));
             colorMenu.DropDownItems.Add(ColorItem("Windows accent color", "Accent"));
+            colorMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+            glowItem = new Forms.ToolStripMenuItem("Glow", null, (_, _) => updateSettings(s => s.HighlightGlow = !s.HighlightGlow));
+            colorMenu.DropDownItems.Add(glowItem);
             menu.Items.Add(colorMenu);
 
             titlesItem = new Forms.ToolStripMenuItem("Show window titles");
@@ -115,7 +119,9 @@ namespace WindowScatter
             titlesItem.Checked = settings.ShowWindowTitles;
             foreach (var item in colorMenu.DropDownItems)
                 if (item is Forms.ToolStripMenuItem mi)
-                    mi.Checked = string.Equals(mi.Tag as string, settings.HighlightColor?.Trim(), StringComparison.OrdinalIgnoreCase);
+                    if (mi != glowItem)
+                        mi.Checked = string.Equals(mi.Tag as string, settings.HighlightColor?.Trim(), StringComparison.OrdinalIgnoreCase);
+            glowItem.Checked = settings.HighlightGlow;
             dimItem.Checked = !settings.BlurBackground;
             blurItem.Checked = settings.BlurBackground;
             startupItem.Checked = settings.RunOnStartup;

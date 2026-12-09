@@ -27,7 +27,7 @@ A Windows utility that brings macOS Exposé-style window management to your desk
 - **Current app only**: `Win+Shift+W` shows just the windows of the app you're in, like all your browser windows
 - **Live settings**: edits to `settings.json` apply immediately, no restart
 - **Multi-monitor aware**: the overview opens on the monitor your cursor is on, at that monitor's DPI
-- **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu)
+- **Custom highlight**: the selection ring and its glow can be any color (white by default, blue or your Windows accent color in the tray menu), and the glow can be turned off
 - **Tray icon**: click to open the overview; menu for settings, hot corner, background, highlight color, titles, run-on-startup, settings file and log
 - **Update notifications**: the tray tells you when a new release is out (once a day check, can be turned off)
 - **Settings window**: every option in one place (tray menu > Settings...); `settings.json` still works too
@@ -111,6 +111,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "AnimationSpeed": 0.25,
   "ReturnAnimationSpeed": null,
   "HighlightColor": "White",
+  "HighlightGlow": true,
   "BackgroundDim": 0.35,
   "ShowWindowTitles": true,
   "CenterActiveWindow": true,
@@ -132,6 +133,7 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `AnimationSpeed` | double | `0.25` | Duration of the scatter animation in seconds (0 to 3) |
 | `ReturnAnimationSpeed` | double or null | `null` | Duration of the return animation in seconds (0 to 3); `null` uses `AnimationSpeed` |
 | `HighlightColor` | string | `"White"` | Color of the selection ring and its glow: a color name (`"DodgerBlue"`), `"#RRGGBB"`, or `"Accent"` for your Windows accent color |
+| `HighlightGlow` | bool | `true` | A soft glow of the highlight color around the selection ring |
 | `BackgroundDim` | double | `0.35` | How much the desktop is darkened behind the thumbnails (0 to 1) |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |

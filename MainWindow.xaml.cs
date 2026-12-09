@@ -171,7 +171,7 @@ namespace WindowScatter
             keyboardHook.AppHotkey = HotkeyParser.TryParse(settings.AppWindowsHotkey, out var appKey) ? appKey : null;
             hotCorners.Refresh();
             if (thumbs != null && state != OverlayState.Hidden)
-                thumbs.SetHighlightColor(settings.ResolveHighlightColor());
+                thumbs.SetHighlightColor(settings.ResolveHighlightColor(), settings.HighlightGlow);
             tray.Update(settings, keyboardHook.Hotkey.ToString());
         }
 
@@ -359,7 +359,7 @@ namespace WindowScatter
                 }
                 desktopOpacity = 255;
 
-                thumbs.SetHighlightColor(settings.ResolveHighlightColor());
+                thumbs.SetHighlightColor(settings.ResolveHighlightColor(), settings.HighlightGlow);
                 // Enumeration is top-first; DWM stacks in registration order.
                 thumbs.Register(Enumerable.Reverse(layouts), dpiScale, settings.ShowWindowTitles);
                 if (thumbs.Thumbs.Count == 0)

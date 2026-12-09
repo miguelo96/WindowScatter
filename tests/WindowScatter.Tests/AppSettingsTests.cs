@@ -24,6 +24,13 @@ public class AppSettingsTests
     }
 
     [Fact]
+    public void Glow_is_on_unless_turned_off()
+    {
+        Assert.True(AppSettings.Parse("{}")!.HighlightGlow);
+        Assert.False(AppSettings.Parse("{ \"HighlightGlow\": false }")!.HighlightGlow);
+    }
+
+    [Fact]
     public void Parses_comments_and_any_case()
     {
         var s = AppSettings.Parse("{ // comment\n \"backgroundstyle\": \"Blur\", \"animationspeed\": \"0.5\" }")!;

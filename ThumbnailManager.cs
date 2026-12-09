@@ -31,6 +31,7 @@ namespace WindowScatter
         private readonly List<WindowThumb> thumbs = new List<WindowThumb>();
         private double dpiScale = 1.0;
         private Color highlightColor = Colors.White;
+        private bool highlightGlow = true;
         private Brush highlightBrush = Brushes.White;
         private bool showTitles = true;
         private bool interactive;
@@ -214,10 +215,11 @@ namespace WindowScatter
         }
 
         /// <summary>Sets the selection ring color; its glow takes the same color.</summary>
-        public void SetHighlightColor(Color color)
+        public void SetHighlightColor(Color color, bool glow)
         {
-            if (color == highlightColor) return;
+            if (color == highlightColor && glow == highlightGlow) return;
             highlightColor = color;
+            highlightGlow = glow;
             var brush = new SolidColorBrush(Color.FromArgb((byte)(color.A * 0.92), color.R, color.G, color.B));
             brush.Freeze();
             highlightBrush = brush;
@@ -227,7 +229,9 @@ namespace WindowScatter
         private void StyleHighlight(Border ring)
         {
             ring.BorderBrush = highlightBrush;
-            ring.Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 0, Opacity = 0.9, Color = highlightColor };
+            ring.Effect = highlightGlow
+                ? new DropShadowEffect { BlurRadius = 20, ShadowDepth = 0, Opacity = 0.9, Color = highlightColor }
+                : null;
         }
 
         /// <summary>Places the WPF companions of a thumbnail at a physical-px rect.</summary>
