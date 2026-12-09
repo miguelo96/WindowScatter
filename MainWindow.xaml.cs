@@ -42,6 +42,8 @@ namespace WindowScatter
         private readonly WindowWatcher watcher;
         private readonly WallpaperKeeper wallpaperKeeper = new WallpaperKeeper();
         private readonly BackdropWindow backdrop = new BackdropWindow();
+        private readonly EdgeStripWindow edge = new EdgeStripWindow();
+        private byte edgeRestTarget = 255;
         private readonly UpdateChecker updates;
         private bool blurActive; // blur-behind on, over the live desktop backdrop
         private byte desktopRestTarget; // desktop layer opacity once the scatter has finished
@@ -116,6 +118,7 @@ namespace WindowScatter
             {
                 if (state == OverlayState.Hidden) return;
                 backdrop.KeepUnder(hwnd);
+                edge.KeepUnder(hwnd);
                 RaiseTaskbars();
             };
 
@@ -149,6 +152,7 @@ namespace WindowScatter
             thumbs.CloseClicked += CloseWindow;
 
             backdrop.Initialize();
+            edge.Initialize();
             int corner = DWMWCP_DONOTROUND;
             DwmSetWindowAttributeInt(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
 
@@ -370,6 +374,13 @@ namespace WindowScatter
                 Activate();
                 Focus();
                 backdrop.MoveUnder(hwnd, monitor, heightPx);
+                if (desktop.IsActive)
+                {
+                    // Windows' blur-behind comes out ~12% darker than the sharp desktop
+                    // (measured: 0.877 at 0% dim, 0.882 at 35%), so match that on the edge row.
+                    edgeRestTarget = blurActive ? (byte)Math.Round(DimTargetOpacity() * BlurBrightness) : DimTargetOpacity();
+                    edge.ShowUnder(hwnd, monitor, monitor.Height - heightPx, dpiScale, 255);
+                }
                 RaiseTaskbars();
 
                 keyboardHook.CaptureOverlayKeys = true;
@@ -568,6 +579,7 @@ namespace WindowScatter
                     SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     ForceForegroundWindow(hwnd);
                     backdrop.KeepUnder(hwnd);
+                    edge.KeepUnder(hwnd);
                     RaiseTaskbars();
                 }
 
@@ -731,6 +743,7 @@ namespace WindowScatter
             // Backdrop first: it is topmost, and hidden after the overlay it would
             // flash the wallpaper over every window.
             backdrop.HideBackdrop();
+            edge.HideStrip();
             Hide();
             chrome.HideChrome();
 
@@ -768,6 +781,8 @@ namespace WindowScatter
             }
         }
 
+        private const double BlurBrightness = 0.88;
+
         private byte DimTargetOpacity() => (byte)Math.Round(255 * (1 - settings.BackgroundDim));
 
         /// <summary>
@@ -793,6 +808,10 @@ namespace WindowScatter
         {
             desktopOpacity = value;
             desktop.SetOpacity(value);
+            // The edge row has no blur layer under it, so it fades from the sharp
+            // desktop to the dimmed one in step with the overlay's own fade.
+            double progress = desktopRestTarget >= 255 ? 1 : (255.0 - value) / (255 - desktopRestTarget);
+            edge.SetOpacity(Lerp(255, edgeRestTarget, Math.Clamp(progress, 0, 1)));
         }
 
         private static byte Lerp(byte a, byte b, double t) => (byte)Math.Round(a + (b - a) * t);
@@ -841,6 +860,7 @@ namespace WindowScatter
             settingsWindow?.Close();
             chrome.Close();
             backdrop.Close();
+            edge.Close();
             Close();
         }
 

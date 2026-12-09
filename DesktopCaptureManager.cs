@@ -13,13 +13,18 @@ namespace WindowScatter
         private IntPtr thumbnail = IntPtr.Zero;
         private IntPtr cachedDesktopHwnd = IntPtr.Zero;
         private RECT monitorRect;
+        private int bottomRows; // 0: the whole monitor; otherwise only its last rows
 
         public bool IsActive => thumbnail != IntPtr.Zero;
 
-        /// <summary>Registers the desktop thumbnail for the given monitor (physical px). Returns false if unavailable.</summary>
-        public bool Capture(IntPtr ownerHwnd, MonitorHelper.MonitorBounds monitor)
+        /// <summary>
+        /// Registers the desktop thumbnail for the given monitor (physical px), or
+        /// only its bottom <paramref name="bottomRows"/> rows. Returns false if unavailable.
+        /// </summary>
+        public bool Capture(IntPtr ownerHwnd, MonitorHelper.MonitorBounds monitor, int bottomRows = 0)
         {
             Cleanup();
+            this.bottomRows = bottomRows;
             if (ownerHwnd == IntPtr.Zero) return false;
 
             monitorRect = new RECT { Left = monitor.Left, Top = monitor.Top, Right = monitor.Right, Bottom = monitor.Bottom };
@@ -65,11 +70,13 @@ namespace WindowScatter
 
             // DWM rects are physical pixels: the source is the monitor's area of
             // the (virtual-screen-sized) desktop window, the destination fills the overlay.
+            var source = monitorRect;
+            if (bottomRows > 0) source.Top = source.Bottom - bottomRows;
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
                 dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
-                rcDestination = new RECT { Left = 0, Top = 0, Right = monitorRect.Width, Bottom = monitorRect.Height },
-                rcSource = monitorRect,
+                rcDestination = new RECT { Left = 0, Top = 0, Right = source.Width, Bottom = source.Height },
+                rcSource = source,
                 opacity = opacity,
                 fVisible = true,
                 fSourceClientAreaOnly = false,

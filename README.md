@@ -184,6 +184,7 @@ WindowScatter/
 ├── OverlayChromeWindow.cs         # Click-through window above the overlay for titles, selection, filter box
 ├── ThumbnailManager.cs            # DWM thumbnail registration + their WPF hit targets and labels
 ├── BackdropWindow.cs             # live desktop under the overlay, for the blurred background
+├── EdgeStripWindow.cs            # fills the screen's last pixel row, which the overlay leaves free
 ├── WallpaperKeeper.cs            # keeps live wallpapers animating under the overview
 ├── WindowWatcher.cs              # WinEvent hooks: windows opened/closed while the overlay is up
 ├── WindowAnimationManager.cs      # vsync-paced animation thread (DwmFlush, refresh-counted clock) and idle keep-alive
